@@ -1,12 +1,13 @@
 {
   "name": "plank-js",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
     "test": "node --test \"test/*.test.js\"",
-    "e2e": "node test-e2e/e2e.mjs"
+    "e2e": "node test-e2e/e2e.mjs",
+    "e2e:embed": "node test-e2e/embed.mjs"
   },
   "dependencies": {
     "fflate": "0.8.3",

@@ -368,6 +368,53 @@ on a laptop with the 30-column demo table:
 - Excel sheets hold at most 1,048,575 rows; Excel has no NaN or infinity, so
   those values export as blank cells.
 
+## Embedding Plank in a web page
+
+Plank's viewer can live inside another web app (plank-compare and denr use
+it this way). Load `plank.css` and `plank-core.js` from
+`inst/htmlwidgets/lib/plank/`, then:
+
+```js
+const viewer = Plank.mount(element, { title: 'Results', theme: 'dark', minimal: true }, {
+  storagePrefix: 'myapp.plank.', // keys Plank keeps in localStorage (default 'plank.')
+  remember: true,                // false: save nothing; what you pass in always applies
+  allowOpen: false,              // hide "+", the Open button and the O key; ignore dropped files
+})
+await viewer.openTable({ columns: ['id', 'name'], rows: [[1, 'ann'], [2, 'bob']] }, { name: 'People' })
+await viewer.openFiles([file])   // CSV, TSV, .xlsx or parquet File objects, as tabs
+viewer.setTheme('classic')       // or 'dark', 'auto', 'modern', 'vintage', 'starship'
+viewer.setMinimal(false)
+viewer.storedItems()             // [{ key, bytes }] under the prefix
+await viewer.clearSaved()        // forget everything saved under the prefix
+viewer.destroy()
+```
+
+- **The second argument** holds the starting choices (`title`, `theme`,
+  `font`, `controls`, `minimal`, `digits`). The reader's own saved choices
+  replace them, as in a page made with `plank()`; pass `remember: false`
+  when your choices must always apply.
+- **`setTheme()` and `setMinimal()`** apply to every open tab and are never
+  saved. A choice the reader then makes in the viewer wins.
+- **`openTable(table, { name, infer })`** takes columns
+  (`{ columns: [{ name, values, type }] }`) or rows
+  (`{ columns: names, rows, types }`). Types are `text`, `number`,
+  `integer`, `boolean`, `date` and `datetime`. Without a type, numbers,
+  booleans and `Date` values keep their type and anything else is text;
+  `infer: true` types text columns the way an opened CSV file is typed.
+- **Storage:** every key starts with `storagePrefix`, so apps on one site
+  never read or clear each other's settings. `Plank.storedItems({ prefix })`
+  and `Plank.clearStored({ prefix })` do the same without a viewer.
+- **Header pieces:** `Plank.ui.localBadge(container, options)`,
+  `Plank.ui.themeButton({ dark, onChange })`, `Plank.ui.resetButton(onClick)`
+  and `Plank.ui.ICONS` share Plank's icons and sizes (28px, 32px on touch
+  screens). Their styles are in `plank.css`.
+- **Versions:** `Plank.version` is the package version, and
+  `Plank.apiVersion` (now 1) goes up only when a change would break a
+  caller. Theme names `light` and `terminal` still work as `classic` and
+  `starship`.
+- `element.pqshell` and `element.plank` from 0.14 still work, but they are
+  internals: use the handle instead.
+
 ## Development
 
 How the package works inside, which program does what, how to rebuild and

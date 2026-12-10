@@ -1,5 +1,6 @@
 # Unit tests for the browser code, a check that the committed bundle is up to
-# date, and end-to-end tests of a 100,000-row page in Chromium and WebKit.
+# date, and end-to-end tests of a 100,000-row page and of the embedding API
+# in Chromium and WebKit.
 name: js
 
 on:
@@ -58,3 +59,8 @@ jobs:
       - name: WebKit (Safari engine)
         working-directory: srcjs
         run: BROWSER=webkit npm run e2e
+      - name: Embedding API (Chromium and WebKit)
+        working-directory: srcjs
+        run: |
+          npm run e2e:embed
+          BROWSER=webkit npm run e2e:embed

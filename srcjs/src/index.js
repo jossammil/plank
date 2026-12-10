@@ -1,8 +1,10 @@
 // plank: wires the dataset, picker, grid, query bar and toolbar together.
 
 import { h, debounce, idle, COPY_ICON } from './dom.js'
-import { migrateKeys } from './storage.js'
-import { decodeBase64, openDataset } from './load.js'
+import { createStore, storedItems, clearStored } from './storage.js'
+import { decodeBase64, openDataset, datasetFromColumns } from './load.js'
+import { tableToColumns } from './table.js'
+import { ui, localBadge } from './ui.js'
 import { computeView, emptySpec, isActive, hasOptions, compileRegex } from './filters.js'
 import { parseQuery, compileQuery, evaluateQuery, resolveColumn, QueryError } from './query.js'
 import { toCSV } from './csv.js'
@@ -19,7 +21,7 @@ import { CountsPanel } from './counts.js'
 import { RowDetail } from './detail.js'
 import {
   readAppearance, defaultAppearance, applyAppearance, appearancePanel, effectiveFont, rowHeight, APPEARANCE_KEYS,
-  THEMES, INKS, FONTS, SIZES, DENSITIES,
+  normalizeTheme, THEMES, INKS, FONTS, SIZES, DENSITIES,
 } from './appearance.js'
 import { shortcutFor, isTyping, helpSheet, keyHint } from './keys.js'
 import { openPalette } from './palette.js'
@@ -30,6 +32,15 @@ import {
 } from './views.js'
 
 const DEFAULT_VISIBLE = 10
+
+// The embedding API (Plank.mount's third argument and the handle it returns,
+// storedItems, clearStored, ui). Raised on any change that breaks a caller.
+export const API_VERSION = 1
+export const apiVersion = API_VERSION
+// eslint-disable-next-line no-undef
+export const version = typeof __PLANK_VERSION__ === 'string' ? __PLANK_VERSION__ : 'dev'
+export { storedItems, clearStored, ui }
+const SOURCE_URL = 'https://github.com/jossammil/plank'
 
 function formatBytes(b) {
   if (b < 1024) return `${b} B`
@@ -120,34 +131,13 @@ const NA_MODES = [
 ]
 const NA_CUSTOM_MAX = 24
 
-// Viewer preferences are remembered per browser. Storage can be unavailable
-// (private windows, blocked site data), so every access is guarded.
-try {
-  migrateKeys(typeof window !== 'undefined' ? window.localStorage : null)
-} catch {
-  // storage blocked
-}
-function loadPref(key) {
-  try {
-    return window.localStorage.getItem('plank.' + key)
-  } catch {
-    return null
-  }
-}
-function savePref(key, value) {
-  try {
-    window.localStorage.setItem('plank.' + key, value)
-  } catch {
-    // ignore
-  }
-}
-function clearPref(key) {
-  try {
-    window.localStorage.removeItem('plank.' + key)
-  } catch {
-    // ignore
-  }
-}
+// Viewer preferences are remembered per browser, under the storage prefix of
+// the page that embeds Plank (storage.js).
+const prefsOf = (store) => ({
+  loadPref: (key) => store.get(key),
+  savePref: (key, value) => { store.set(key, value) },
+  clearPref: (key) => store.remove(key),
+})
 
 /**
  * One viewer: a dataset with its toolbar, column list and table.
@@ -159,6 +149,8 @@ function clearPref(key) {
 function mountInstance(el, x, ctx = {}) {
   const t0 = performance.now()
   if (el.plank && el.plank.destroy) el.plank.destroy()
+  const store = ctx.store || createStore()
+  const { loadPref, savePref, clearPref } = prefsOf(store)
   el.textContent = ''
   el.classList.add('pqv')
   // Tabs, when the shell has more than one dataset open (placed at the foot
@@ -169,7 +161,11 @@ function mountInstance(el, x, ctx = {}) {
 
   const media = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null
   const systemDark = () => !!(media && media.matches)
-  let look = readAppearance(loadPref, x)
+  // What the embedding page sets with setTheme()/setMinimal(): shown, never
+  // saved, and shared by the shell's tabs. A choice the reader makes wins.
+  const override = ctx.override || { look: {} }
+  const withOverride = (a) => ({ ...a, ...override.look })
+  let look = withOverride(readAppearance(loadPref, x))
   applyAppearance(el, look, systemDark())
   const prefs = {
     query: loadPref('query') === '1' || !!(x.where && String(x.where).trim()),
@@ -177,7 +173,8 @@ function mountInstance(el, x, ctx = {}) {
     pickerWidth: +loadPref('pickerWidth') || 0,
     naMode: NA_MODES.some((m) => m.key === loadPref('naText')) ? loadPref('naText') : 'empty',
     naCustom: (loadPref('naCustom') || '').slice(0, NA_CUSTOM_MAX),
-    minimal: loadPref('minimal') === null ? !!x.minimal : loadPref('minimal') === '1',
+    minimal: override.minimal !== undefined ? override.minimal
+      : loadPref('minimal') === null ? !!x.minimal : loadPref('minimal') === '1',
   }
 
   // A widget that fills a page of its own gets a little room at the top, plus
@@ -631,11 +628,15 @@ function mountInstance(el, x, ctx = {}) {
     api.grid = grid
 
     // ---- minimal view: just the table ----------------------------------------
-    const setMinimal = (on) => {
+    // The reader's choice is saved; the embedding page's ({ save: false }) is not.
+    const setMinimal = (on, { save = true } = {}) => {
       prefs.minimal = !!on
       el.classList.toggle('pqv-minimal', prefs.minimal)
       grid.setCornerState(prefs.minimal)
-      savePref('minimal', prefs.minimal ? '1' : '0')
+      if (save) {
+        delete override.minimal
+        savePref('minimal', prefs.minimal ? '1' : '0')
+      }
       grid.schedule()
     }
     el.classList.toggle('pqv-minimal', prefs.minimal)
@@ -674,16 +675,17 @@ function mountInstance(el, x, ctx = {}) {
     }
     const setLook = (key, value) => {
       if (look[key] === value) return
+      delete override.look[key]
       savePref(key, value)
       showLook({ ...look, [key]: value })
     }
     const resetLook = () => {
       for (const key of APPEARANCE_KEYS.concat('mono')) clearPref(key)
-      showLook(defaultAppearance(x))
+      showLook(withOverride(defaultAppearance(x)))
     }
     api.appearance = { get: () => ({ ...look }), set: setLook, reset: resetLook }
     api.refreshLook = () => {
-      const next = readAppearance(loadPref, x)
+      const next = withOverride(readAppearance(loadPref, x))
       if (APPEARANCE_KEYS.some((k) => next[k] !== look[k])) showLook(next)
       grid.schedule()
     }
@@ -1141,15 +1143,14 @@ function mountInstance(el, x, ctx = {}) {
     const dataPrint = fingerprint(ds.n, ds.fields.map((f) => f.name), fpText)
     // A protected file's marks and views stay in memory, so nothing about its
     // data is left in the browser.
-    const dataStore = x.enc ? memoryStorage() : null
-    const store = () => dataStore || window.localStorage
-    const kept = x.enc ? 'kept until the page is closed' : 'saved in this browser'
-    const marksKey = 'plank.marks.' + dataPrint
+    const dataStore = x.enc ? createStore({ remember: false }).raw : store.raw
+    const kept = x.enc || !store.remember ? 'kept until the page is closed' : 'saved in this browser'
+    const marksKey = 'marks.' + dataPrint
     const marksStore = { error: null }
     const saveMarks = () => {
       try {
-        if (!markers.size) store().removeItem(marksKey)
-        else store().setItem(marksKey, JSON.stringify(serializeMarkers(Array.from(markers.values()))))
+        if (!markers.size) dataStore.removeItem(marksKey)
+        else dataStore.setItem(marksKey, JSON.stringify(serializeMarkers(Array.from(markers.values()))))
         marksStore.error = null
       } catch (err) {
         marksStore.error = 'Marks could not be saved in this browser (storage is full or blocked). Export the data to keep them.'
@@ -1165,7 +1166,7 @@ function mountInstance(el, x, ctx = {}) {
     const restoreMarks = () => {
       let saved = null
       try {
-        const text = store().getItem(marksKey)
+        const text = dataStore.getItem(marksKey)
         saved = text ? JSON.parse(text) : null
       } catch {
         saved = null
@@ -1807,24 +1808,36 @@ function mountInstance(el, x, ctx = {}) {
       const v = normalizeView(raw)
       if (v && !authorViews.some((a) => a.name === v.name)) authorViews.push(resolveView(v))
     }
-    const viewsKey = 'plank.views.' + dataPrint
+    const viewsKey = 'views.' + dataPrint
     const viewStore = { error: null }
     let savedViews = []
     try {
-      savedViews = parseSaved(store().getItem(viewsKey) || '[]')
+      savedViews = parseSaved(dataStore.getItem(viewsKey) || '[]')
     } catch {
       savedViews = []
     }
     const saveViews = () => {
       try {
-        if (savedViews.length) store().setItem(viewsKey, serializeSaved(savedViews))
-        else store().removeItem(viewsKey)
+        if (savedViews.length) dataStore.setItem(viewsKey, serializeSaved(savedViews))
+        else dataStore.removeItem(viewsKey)
         viewStore.error = null
         return true
       } catch {
         viewStore.error = 'Views could not be saved in this browser (storage is full or blocked).'
         return false
       }
+    }
+    // After the shell cleared what Plank saved: drop this tab's marks, saved
+    // views and appearance choices too, so nothing is written back.
+    api.forgetSaved = async () => {
+      grid.closePop()
+      resetLook()
+      for (const name of Array.from(markers.keys())) await deleteMarker(name)
+      saveMarksSoon.cancel()
+      saveMarks()
+      savedViews = []
+      saveViews()
+      updateViewLabel()
     }
     const currentView = (name = '') => makeView(name, {
       columns: picker.selected(),
@@ -2008,7 +2021,7 @@ function mountInstance(el, x, ctx = {}) {
         list.append(h('div', { class: 'pqv-views-group', text: 'In this report' }))
         for (const v of authorViews) list.append(item(v, false))
       }
-      list.append(h('div', { class: 'pqv-views-group', text: x.enc ? 'Saved until the page is closed' : 'Saved in this browser' }))
+      list.append(h('div', { class: 'pqv-views-group', text: x.enc || !store.remember ? 'Saved until the page is closed' : 'Saved in this browser' }))
       for (const v of savedViews) list.append(item(v, true))
       if (!savedViews.length) {
         list.append(h('div', {
@@ -2223,6 +2236,7 @@ function mountInstance(el, x, ctx = {}) {
       add('Appearance…', () => doShortcut('appearance'), 'A')
       add(prefs.minimal ? 'Leave the minimal view' : 'Minimal view: just the table', () => doShortcut('minimal'), 'M')
       if (ctx.openFile) add('Open a file as a new tab…', () => doShortcut('open'), 'O')
+      if (ctx.clearSaved && store.remember) add('Clear what Plank saved in this browser…', () => ctx.clearSaved())
       add('Go to row…', () => doShortcut('goto'), 'G')
       add('Keyboard shortcuts', () => doShortcut('help'), '?')
       if (!clearBtn.hidden) add('Clear all filters', () => clearBtn.click())
@@ -2392,16 +2406,6 @@ function mountInstance(el, x, ctx = {}) {
   }
 }
 
-/** A storage object that lives only as long as the page. */
-function memoryStorage() {
-  const m = new Map()
-  return {
-    getItem: (k) => (m.has(k) ? m.get(k) : null),
-    setItem: (k, v) => m.set(k, String(v)),
-    removeItem: (k) => m.delete(k),
-  }
-}
-
 /** Text standing in for decrypted bytes in a fingerprint. */
 function bytesText(bytes) {
   let s = `bytes|${bytes.length}|`
@@ -2418,18 +2422,32 @@ function isStandalone(el) {
 
 const tabLabel = (name) => (name.length > 28 ? name.slice(0, 26) + '…' : name)
 
+// Display options a tab opened in the browser takes from the payload.
+const TAB_OPTIONS = ['digits', 'theme', 'font', 'controls', 'minimal', 'top_offset']
+
 /**
  * The widget: one viewer per open dataset, shown as tabs once there is more
  * than one. The data from R is the first tab; files opened in the browser
  * (Open, the O key, or dropped on the viewer) are added as tabs. With no
  * data from R the widget starts as a blank page that opens files.
- * @param {HTMLElement} el the htmlwidget element
- * @param {object} x payload from R
- * @returns {object} the first viewer's API (or the blank page's)
+ *
+ * This is also the embedding API (version API_VERSION; see README, "Embedding
+ * Plank"). `x` holds the author's starting choices, which the reader's saved
+ * choices replace; `opts` is for a page that embeds Plank.
+ * @param {HTMLElement} el the htmlwidget element, or any element to fill
+ * @param {object} [x] payload from R (or { title, theme, font, controls, minimal, digits })
+ * @param {object} [opts] { storagePrefix: 'plank.', remember: true, allowOpen: true }
+ * @returns {object} the viewer handle: { ready, openFiles, openTable, setTheme, setMinimal,
+ *   tabs, active, activate, closeTab, clearSaved, destroy }
  */
-export function mount(el, x) {
+export function mount(el, x, opts = {}) {
   if (el.pqshell) el.pqshell.destroy()
   else if (el.plank && el.plank.destroy) el.plank.destroy()
+  opts = opts || {}
+  const store = createStore({ prefix: opts.storagePrefix, remember: opts.remember })
+  const allowOpen = opts.allowOpen !== false
+  // setTheme()/setMinimal() from the embedding page, shared by every tab.
+  const override = { look: {} }
   el.textContent = ''
   // Older versions drew the viewer on this element itself.
   el.classList.remove('pqv', 'pqv-standalone', 'pqv-minimal')
@@ -2441,9 +2459,15 @@ export function mount(el, x) {
   const tabs = []
   let active = -1
   let blank = null
+  let blankBadge = null
   let toastTimer = 0
 
   const currentRoot = () => (active >= 0 ? tabs[active].root : blank)
+  const tabOptions = () => {
+    const o = {}
+    for (const k of TAB_OPTIONS) if (x[k] !== undefined) o[k] = x[k]
+    return o
+  }
 
   // A short message at the foot of the viewer (progress, or why a file failed).
   const notify = (text, bad = false, ms = 6000) => {
@@ -2495,10 +2519,12 @@ export function mount(el, x) {
         }
         strip.append(wrap)
       })
-      strip.append(h('button', {
-        class: 'pqv-tabopen', type: 'button', text: '+', title: 'Open another file (O)', 'aria-label': 'Open another file',
-        onclick: () => openFile(),
-      }))
+      if (allowOpen) {
+        strip.append(h('button', {
+          class: 'pqv-tabopen', type: 'button', text: '+', title: 'Open another file (O)', 'aria-label': 'Open another file',
+          onclick: () => openFile(),
+        }))
+      }
     }
   }
 
@@ -2516,6 +2542,8 @@ export function mount(el, x) {
 
   const addTab = (name, data, source, closable) => {
     if (blank) {
+      if (blankBadge) blankBadge.destroy()
+      blankBadge = null
       blank.remove()
       blank = null
     }
@@ -2530,7 +2558,10 @@ export function mount(el, x) {
       standalone,
       widgetId: tabs.length === 1 ? () => el.id : () => '',
       source,
-      openFile: () => openFile(),
+      openFile: allowOpen ? () => openFile() : null,
+      store,
+      override,
+      clearSaved: () => clearSaved(),
     })
     el.plank = tab.api
     renderTabs()
@@ -2553,13 +2584,50 @@ export function mount(el, x) {
       notify(`Reading ${file.name}…`, false, 0)
       try {
         const source = await readFile(file, (f) => notify(`Reading ${file.name}… ${Math.round(f * 100)}%`, false, 0))
-        const api = addTab(file.name, { title: file.name, digits: x.digits, theme: x.theme, font: x.font, controls: x.controls }, source, true)
+        const api = addTab(file.name, { ...tabOptions(), title: file.name }, source, true)
         await api.ready
         notify(`Opened ${file.name}: ${source.ds.n.toLocaleString()} rows × ${source.ds.fields.length} columns.`, false, 3500)
       } catch (err) {
         notify(`Could not open ${file.name}: ${(err && err.message) || err}`, true, 9000)
       }
     }
+  }
+
+  // A table from the embedding page, as columns or rows (table.js).
+  const openTable = async (table, o = {}) => {
+    const name = String(o.name || (table && table.name) || 'Table')
+    const ds = datasetFromColumns(tableToColumns(table, o), { digits: x.digits })
+    const source = { ds, name, size: 0, fp: `table|${name}|${ds.n}|${ds.fields.map((f) => f.name).join('|')}` }
+    const api = addTab(name, { ...tabOptions(), title: o.title || name }, source, o.closable !== false)
+    await api.ready
+    return api
+  }
+
+  // The reader's (or the embedding page's) "forget everything": clears the
+  // saved keys under this prefix, then each open tab's marks, views and look.
+  const clearSaved = async ({ confirm = true } = {}) => {
+    if (confirm && !window.confirm('Clear what Plank saved in this browser? This removes your appearance choices, ' +
+      'marks and saved views for every file, and cannot be undone.')) return false
+    store.clear()
+    override.look = {}
+    delete override.minimal
+    for (const t of tabs) if (t.api && t.api.forgetSaved) await t.api.forgetSaved()
+    store.clear()
+    if (blank) paintBlank()
+    notify('Cleared what Plank saved in this browser.', false, 3500)
+    return true
+  }
+
+  const setTheme = (theme) => {
+    const t = normalizeTheme(theme)
+    if (!t) throw new Error(`Unknown theme '${theme}'. Use one of: ${THEMES.map((o) => o[0]).join(', ')}.`)
+    override.look.theme = t
+    for (const tab of tabs) if (tab.api && tab.api.refreshLook) tab.api.refreshLook()
+    if (blank) paintBlank()
+  }
+  const setMinimal = (on) => {
+    override.minimal = !!on
+    for (const tab of tabs) if (tab.api && tab.api.setMinimal) tab.api.setMinimal(!!on, { save: false })
   }
 
   let picker = null
@@ -2594,13 +2662,13 @@ export function mount(el, x) {
     } else if (!on && hint) hint.remove()
   }
   const onDragEnter = (e) => {
-    if (!hasFiles(e)) return
+    if (!allowOpen || !hasFiles(e)) return
     e.preventDefault()
     dropDepth++
     dropHint(true)
   }
   const onDragOver = (e) => {
-    if (!hasFiles(e)) return
+    if (!allowOpen || !hasFiles(e)) return
     e.preventDefault()
     e.dataTransfer.dropEffect = 'copy'
   }
@@ -2610,7 +2678,7 @@ export function mount(el, x) {
     if (!dropDepth) dropHint(false)
   }
   const onDrop = (e) => {
-    if (!hasFiles(e)) return
+    if (!allowOpen || !hasFiles(e)) return
     e.preventDefault()
     dropDepth = 0
     dropHint(false)
@@ -2625,7 +2693,7 @@ export function mount(el, x) {
 
   // With nothing to show: a page that opens files.
   const onBlankKey = (e) => {
-    if (!blank || e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) return
+    if (!blank || !allowOpen || e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) return
     const t = e.target
     if (!(el.contains(t) || (standalone && (t === document.body || t === document.documentElement)))) return
     if (e.key === 'o') {
@@ -2634,33 +2702,52 @@ export function mount(el, x) {
     }
   }
   document.addEventListener('keydown', onBlankKey)
-  function showBlank() {
-    const look = readAppearance(loadPref, x)
-    blank = h('div', { class: 'pqv pqv-blank' })
+  const paintBlank = () => {
+    const look = { ...readAppearance(store.get, x), ...override.look }
     applyAppearance(blank, look, !!(media && media.matches))
-    el.append(blank)
     if (standalone) {
       // the page around the viewer takes its background
-      blank.classList.add('pqv-standalone')
       const color = getComputedStyle(blank).backgroundColor
       document.documentElement.style.background = color
       document.body.style.background = color
     }
-    const openBtn = h('button', { class: 'pqv-btn pqv-blank-open', type: 'button', text: 'Open a file…', onclick: () => openFile() })
-    blank.append(h('div', { class: 'pqv-blank-box' },
-      h('div', { class: 'pqv-blank-title', text: x.title || 'Plank' }),
-      h('p', { class: 'pqv-blank-text', text: 'Drop a CSV, TSV, Excel (.xlsx) or parquet file here, or' }),
-      openBtn,
-      h('p', { class: 'pqv-blank-note', text: 'Files are read in this browser; nothing is uploaded. Press O to open, and open more files as tabs.' })))
+  }
+  function showBlank() {
+    blank = h('div', { class: 'pqv pqv-blank' })
+    if (standalone) blank.classList.add('pqv-standalone')
+    el.append(blank)
+    paintBlank()
+    const box = h('div', { class: 'pqv-blank-box' }, h('div', { class: 'pqv-blank-title', text: x.title || 'Plank' }))
+    if (allowOpen) {
+      const openBtn = h('button', { class: 'pqv-btn pqv-blank-open', type: 'button', text: 'Open a file…', onclick: () => openFile() })
+      box.append(
+        h('p', { class: 'pqv-blank-text', text: 'Drop a CSV, TSV, Excel (.xlsx) or parquet file here, or' }),
+        openBtn,
+        h('p', { class: 'pqv-blank-note', text: 'Files are read in this browser; nothing is uploaded. Press O to open, and open more files as tabs.' }))
+      if (standalone) {
+        const badge = h('div', { class: 'pqv-blank-badge' })
+        box.append(badge)
+        blankBadge = localBadge(badge, {
+          storedItems: () => (store.remember ? store.items().map((i) => i.key.slice(store.prefix.length)) : []),
+          clearData: () => clearSaved(),
+          sourceUrl: SOURCE_URL,
+        })
+      }
+    } else {
+      box.append(h('p', { class: 'pqv-blank-text', text: 'Nothing to show yet.' }))
+    }
+    blank.append(box)
     el.plank = blank.plank = { blank: true, ready: Promise.resolve(), openFiles, destroy() {} }
   }
 
+  // Kept for pages built against 0.14 (el.pqshell); use the handle instead.
   const shell = {
     get tabs() { return tabs.map((t) => ({ name: t.name, api: t.api, closable: t.closable })) },
     get active() { return active },
     activate, closeTab, openFile, openFiles, notify,
     destroy() {
       for (const t of tabs) t.api.destroy()
+      if (blankBadge) blankBadge.destroy()
       clearTimeout(toastTimer)
       document.removeEventListener('keydown', onBlankKey)
       el.removeEventListener('dragstart', onDragStart)
@@ -2670,11 +2757,49 @@ export function mount(el, x) {
       el.removeEventListener('dragleave', onDragLeave)
       el.removeEventListener('drop', onDrop)
       el.pqshell = null
+      el.pqviewer = null
     },
   }
   el.pqshell = shell
 
-  if (x.data !== undefined && x.data !== null) return addTab(x.title || 'Data', x, null, false)
-  showBlank()
-  return el.plank
+  const first = x.data !== undefined && x.data !== null ? addTab(x.title || 'Data', x, null, false) : null
+  if (!first) showBlank()
+
+  // The documented handle (API_VERSION).
+  const handle = {
+    apiVersion: API_VERSION,
+    get ready() { return first ? first.ready : Promise.resolve() },
+    get tabs() { return tabs.map((t) => ({ name: t.name, closable: t.closable })) },
+    get active() { return active },
+    /** The open tab's viewer (its state, grid, views...): not part of the stable API. */
+    get viewer() { return active >= 0 ? tabs[active].api : null },
+    get storagePrefix() { return store.prefix },
+    activate,
+    closeTab,
+    openFile: () => { if (allowOpen) openFile() },
+    openFiles,
+    openTable,
+    setTheme,
+    setMinimal,
+    clearSaved: (o = {}) => clearSaved({ confirm: false, ...o }),
+    storedItems: () => store.items(),
+    notify,
+    destroy: () => {
+      shell.destroy()
+      el.textContent = ''
+    },
+  }
+  // Before 0.15, mount() returned the first viewer itself (state, grid,
+  // counts...). Names the handle does not define still reach the open viewer,
+  // so such callers keep working; they are not part of the stable API.
+  const compat = new Proxy(handle, {
+    get(target, key, receiver) {
+      if (key in target) return Reflect.get(target, key, receiver)
+      const v = el.plank
+      const value = v ? v[key] : undefined
+      return typeof value === 'function' ? value.bind(v) : value
+    },
+  })
+  el.pqviewer = compat
+  return compat
 }
