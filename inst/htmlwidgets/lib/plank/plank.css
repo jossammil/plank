@@ -4189,3 +4189,211 @@ select.pqv-input {
 .pqv-keys-about em {
   color: var(--pqv-fg);
 }
+
+/* ---- shared header pieces (Plank.ui) -------------------------------------------
+   Used inside the viewer and by pages that embed Plank, so colours come from
+   Plank's tokens, else the page's --panel/--ink/--border/--muted, else
+   currentColor. The green and amber are mixed with the text colour, so they
+   read on light and dark backgrounds alike. */
+
+.pqv-ui-btn,
+.pqv-ui-local-summary {
+  --pqv-ui-h: 28px;
+}
+
+@media (pointer: coarse) {
+  .pqv-ui-btn,
+  .pqv-ui-local-summary {
+    --pqv-ui-h: 32px;
+  }
+}
+
+.pqv-ui-icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.pqv-ui-btn {
+  display: inline-grid;
+  place-items: center;
+  width: var(--pqv-ui-h);
+  height: var(--pqv-ui-h);
+  padding: 0;
+  border: 1px solid var(--pqv-line, var(--border, color-mix(in srgb, currentColor 30%, transparent)));
+  border-radius: 6px;
+  background: var(--pqv-bg, var(--panel, transparent));
+  color: var(--pqv-muted, var(--muted, inherit));
+  cursor: pointer;
+}
+
+.pqv-ui-btn:hover {
+  color: var(--pqv-fg, var(--ink, inherit));
+  border-color: var(--pqv-line-strong, var(--border, currentColor));
+}
+
+.pqv-ui-btn:focus-visible,
+.pqv-ui-local-summary:focus-visible {
+  outline: 2px solid var(--pqv-accent, Highlight);
+  outline-offset: 1px;
+}
+
+.pqv-ui-local {
+  --pqv-ui-ok: color-mix(in srgb, #2e8b45 72%, currentColor);
+  --pqv-ui-warn: color-mix(in srgb, #c27a00 72%, currentColor);
+  position: relative;
+  display: inline-block;
+  font-size: 13px;
+  text-align: left;
+}
+
+.pqv-ui-local-summary {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: var(--pqv-ui-h);
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--pqv-ui-ok);
+  white-space: nowrap;
+  list-style: none;
+  cursor: pointer;
+}
+
+.pqv-ui-local-summary::-webkit-details-marker {
+  display: none;
+}
+
+.pqv-ui-local-summary:hover,
+.pqv-ui-local[open] > .pqv-ui-local-summary {
+  border-color: color-mix(in srgb, var(--pqv-ui-ok) 50%, transparent);
+}
+
+.pqv-ui-local-summary .pqv-ui-icon {
+  width: 15px;
+  height: 15px;
+}
+
+.pqv-ui-local[data-state="online"] > .pqv-ui-local-summary {
+  border-color: color-mix(in srgb, var(--pqv-ui-warn) 50%, transparent);
+  background: color-mix(in srgb, var(--pqv-ui-warn) 12%, transparent);
+  color: var(--pqv-ui-warn);
+}
+
+.pqv-ui-local-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 30;
+  display: grid;
+  gap: 9px;
+  width: min(380px, calc(100vw - 24px));
+  padding: 12px 14px;
+  border: 1px solid var(--pqv-line-strong, var(--border, #999));
+  border-radius: 9px;
+  background: var(--pqv-bg, var(--panel, #fff));
+  box-shadow: var(--pqv-shadow, 0 8px 24px #0000001f);
+  color: var(--pqv-fg, var(--ink, #111));
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.pqv-ui-local-panel h2 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.pqv-ui-local-beta {
+  margin-left: 6px;
+  color: var(--pqv-muted, var(--muted, #555));
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.pqv-ui-local-note {
+  margin: 0;
+  padding: 7px 9px;
+  border-left: 3px solid var(--pqv-ui-warn);
+  background: color-mix(in srgb, var(--pqv-ui-warn) 12%, transparent);
+  font-size: 13px;
+}
+
+.pqv-ui-local-note a {
+  color: inherit;
+}
+
+.pqv-ui-local-checks {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pqv-ui-local-checks li {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.pqv-ui-local-checks li::before {
+  content: "✓";
+  color: var(--pqv-ui-ok);
+  font-weight: 700;
+}
+
+.pqv-ui-local-checks li.pqv-ui-warn::before {
+  content: "!";
+  color: var(--pqv-ui-warn);
+}
+
+.pqv-ui-local-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pqv-ui-local-actions button {
+  font-size: 13px;
+}
+
+.pqv-ui-local-small {
+  margin: 0;
+  color: var(--pqv-muted, var(--muted, #555));
+  font-size: 12px;
+}
+
+.pqv-ui-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.pqv-blank-badge {
+  display: flex;
+  justify-content: center;
+  margin-top: 12px;
+}
+
+.pqv-blank-badge .pqv-ui-local-panel {
+  right: auto;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+@media print {
+  .pqv-ui-local {
+    display: none !important;
+  }
+}

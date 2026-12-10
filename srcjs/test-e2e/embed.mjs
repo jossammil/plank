@@ -1,0 +1,155 @@
+// End-to-end test of the embedding API (Plank.mount's options and the handle
+// it returns), on a plain page served from a local server, as an app that
+// embeds Plank would use it.
+//
+//   cd srcjs && npm run build && npm run e2e:embed
+//   BROWSER=webkit npm run e2e:embed
+
+import { chromium, webkit } from 'playwright'
+import { readFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { fileURLToPath } from 'node:url'
+import path from 'node:path'
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
+const lib = path.join(root, 'inst/htmlwidgets/lib/plank')
+const engine = process.env.BROWSER === 'webkit' ? 'webkit' : 'chromium'
+
+const page = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>embed</title>
+<link rel="stylesheet" href="/plank.css"><script src="/plank-core.js"></script>
+<style>.box{height:420px;margin:8px;position:relative;display:flex}</style></head>
+<body><div id="a" class="box"></div><div id="b" class="box"></div><div id="c" class="box"></div><div id="bar"></div></body></html>`
+const files = {
+  '/': ['text/html', page],
+  '/plank.css': ['text/css', readFileSync(path.join(lib, 'plank.css'))],
+  '/plank-core.js': ['text/javascript', readFileSync(path.join(lib, 'plank-core.js'))],
+}
+const server = createServer((req, res) => {
+  const f = files[req.url.split('?')[0]]
+  if (!f) { res.writeHead(req.url === '/favicon.ico' ? 204 : 404); res.end(); return }
+  res.writeHead(200, { 'content-type': f[0] })
+  res.end(f[1])
+})
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+const url = `http://127.0.0.1:${server.address().port}/`
+
+const results = []
+const check = (name, actual, want) => {
+  const ok = JSON.stringify(actual) === JSON.stringify(want)
+  results.push(ok)
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}: ${JSON.stringify(actual)}${ok ? '' : '  (expected ' + JSON.stringify(want) + ')'}`)
+}
+
+const browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch())
+console.log(`engine: ${engine} ${browser.version()}`)
+const context = await browser.newContext({ viewport: { width: 1200, height: 900 }, colorScheme: 'light' })
+const p = await context.newPage()
+const errors = []
+p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()) })
+p.on('pageerror', (e) => errors.push(String(e)))
+let choosers = 0
+p.on('filechooser', () => { choosers++ })
+await p.goto(url)
+
+const keys = () => p.evaluate(() => Object.keys(localStorage).sort())
+const TABLE = { columns: ['id', 'name', 'score'], rows: [[1, 'ann', 2.5], [2, 'bob', null], [3, 'cy', 4]] }
+
+check('version and API version', await p.evaluate(() => [typeof Plank.version, Plank.version !== 'dev', Plank.apiVersion]), ['string', true, 1])
+
+// ---- options passed in win when nothing is remembered ----------------------
+await p.evaluate(() => localStorage.setItem('plank.theme', 'starship'))
+const a = await p.evaluate(async (table) => {
+  const v = Plank.mount(document.getElementById('a'), { title: 'A', theme: 'dark', minimal: true }, { remember: false, allowOpen: false })
+  window.va = v
+  await v.openTable(table, { name: 'first' })
+  await v.openTable({ columns: [{ name: 'x', values: [1, 2] }] }, { name: 'second' })
+  const roots = Array.from(document.querySelectorAll('#a .pqv'))
+  return {
+    themes: roots.map((r) => r.dataset.theme),
+    minimal: roots.map((r) => r.classList.contains('pqv-minimal')),
+    tabs: v.tabs.map((t) => t.name),
+    active: v.active,
+    plus: document.querySelectorAll('#a .pqv-tabopen').length,
+    rows: v.viewer.ds.n,
+  }
+}, TABLE)
+check('remember:false: the theme passed in beats a saved one', a.themes, ['dark', 'dark'])
+check('minimal from the payload reaches tabs opened later', a.minimal, [true, true])
+check('openTable opens tabs', [a.tabs, a.active, a.rows], [['first', 'second'], 1, 2])
+check('allowOpen:false: no + tab button', a.plus, 0)
+await p.locator('#a .pqv:not([hidden]) .pqv-cell').first().click().catch(() => {})
+await p.keyboard.press('o')
+await p.waitForTimeout(200)
+check('allowOpen:false: O opens nothing', choosers, 0)
+check('remember:false writes nothing', await keys(), ['plank.theme'])
+
+// ---- setTheme / setMinimal are shown, not saved -----------------------------
+const b = await p.evaluate(async (table) => {
+  const v = Plank.mount(document.getElementById('b'), { title: 'B' }, { storagePrefix: 'embedtest.' })
+  window.vb = v
+  await v.openTable(table, { name: 'one' })
+  await v.openFiles([new File(['a,b\n1,x\n2,y\n'], 'two.csv', { type: 'text/csv' })])
+  v.setTheme('dark')
+  v.setMinimal(true)
+  const roots = Array.from(document.querySelectorAll('#b .pqv'))
+  return { themes: roots.map((r) => r.dataset.theme), minimal: roots.map((r) => r.classList.contains('pqv-minimal')), prefix: v.storagePrefix }
+}, TABLE)
+check('storagePrefix: saved theme under plank. is not read; setTheme applies to every tab', b.themes, ['dark', 'dark'])
+check('setMinimal applies to every tab', b.minimal, [true, true])
+check('handle reports its prefix', b.prefix, 'embedtest.')
+check('setTheme/setMinimal are not saved', (await keys()).filter((k) => !k.startsWith('plank.')), [])
+check('switching tabs keeps the theme set by the page', await p.evaluate(() => {
+  window.vb.activate(0)
+  return document.querySelector('#b .pqv').dataset.theme
+}), 'dark')
+check('setTheme refuses an unknown theme', await p.evaluate(() => { try { window.vb.setTheme('neon'); return 'no' } catch (e) { return /Unknown theme/.test(e.message) } }), true)
+check('old theme names still work', await p.evaluate(() => { window.vb.setTheme('terminal'); return document.querySelector('#b .pqv').dataset.theme }), 'starship')
+
+// ---- the reader's own choices are saved under the prefix, and cleared --------
+await p.evaluate(() => window.vb.viewer.appearance.set('font', 'serif'))
+check('a reader choice is saved under the prefix', (await keys()).includes('embedtest.font'), true)
+check('storedItems lists it', await p.evaluate(() => window.vb.storedItems().map((i) => i.key)), ['embedtest.font'])
+check('Plank.storedItems with the prefix agrees', await p.evaluate(() => Plank.storedItems({ prefix: 'embedtest.' }).map((i) => i.key)), ['embedtest.font'])
+await p.evaluate(() => window.vb.clearSaved())
+check('clearSaved clears its own prefix only', await keys(), ['plank.theme'])
+check('clearSaved resets the open tabs (font back to the default)', await p.evaluate(() => document.querySelector('#b .pqv').dataset.font), 'mono')
+
+// ---- default storage and the 0.14 shell still work ----------------------------
+const c = await p.evaluate(async () => {
+  const el = document.getElementById('c')
+  Plank.mount(el, { title: 'C', theme: 'dark' })
+  await el.pqshell.openFiles([new File(['a\n1\n'], 'old.csv')])
+  return { theme: el.querySelector('.pqv').dataset.theme, plus: el.querySelectorAll('.pqv-tabopen').length, tabs: el.pqshell.tabs.length }
+})
+check('without options the reader\'s saved theme wins over the author\'s', c.theme, 'starship')
+check('el.pqshell.openFiles still works; + shown by default', [c.tabs, c.plus], [1, 1])
+check('no migration marker is written when there is nothing to migrate', (await keys()).includes('plank.migrated'), false)
+
+// ---- Plank.ui ----------------------------------------------------------------
+const u = await p.evaluate(() => {
+  const bar = document.getElementById('bar')
+  const out = []
+  const btn = Plank.ui.themeButton({ dark: false, onChange: (d) => out.push(d) })
+  const reset = Plank.ui.resetButton(() => out.push('reset'))
+  bar.append(btn, reset)
+  btn.click()
+  reset.click()
+  const badge = Plank.ui.localBadge(bar, { storedItems: () => ['theme'], clearData: () => out.push('clear') })
+  const size = btn.getBoundingClientRect().width
+  badge.element.open = true
+  const text = bar.querySelector('.pqv-ui-local-panel').textContent
+  return { out, label: btn.getAttribute('aria-label'), size, badge: bar.querySelector('.pqv-ui-local-summary').textContent, stored: /Stored in this browser: theme/.test(text) }
+})
+check('themeButton toggles and reports', [u.out, u.label], [[true, 'reset'], 'Switch to light theme'])
+check('buttons are 28px', u.size, 28)
+check('local badge shows local and what is stored', [u.badge, u.stored], ['local', true])
+
+// ---- destroy ------------------------------------------------------------------
+check('destroy empties the element', await p.evaluate(() => { window.va.destroy(); return document.getElementById('a').children.length }), 0)
+
+check('no console errors', errors, [])
+const passed = results.filter(Boolean).length
+console.log(`\n${engine} embed: ${passed}/${results.length} checks passed`)
+await browser.close()
+server.close()
+process.exit(passed === results.length ? 0 : 1)

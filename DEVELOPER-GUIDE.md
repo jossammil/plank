@@ -270,6 +270,9 @@ the same function (`datasetFromColumns` in `load.js`).
 | `keys.js` | Shortcut table, help sheet, "is the user typing?" |
 | `palette.js` | The Ctrl/Cmd+K command palette and its fuzzy matching |
 | `dom.js` | `h()` element helper, `debounce`, `idle` |
+| `storage.js` | Browser storage under one prefix (`createStore`), `storedItems`/`clearStored`, the pqview → plank key migration |
+| `table.js` | `openTable`: typed columns from a table an embedding page passes in |
+| `ui.js` | `Plank.ui`: the local badge, theme and reset buttons shared with embedding pages |
 | **Output** | |
 | `csv.js` | CSV writer, missing-value text |
 | `export.js` | Excel (.xlsx), R (.rds), parquet and clipboard (TSV) writers |
@@ -295,7 +298,10 @@ the same function (`datasetFromColumns` in `load.js`).
 - `state` (in `mountInstance`): shown columns, filter specs, sort, pins,
   formats, search, query, `view`. Undo stores snapshots of it
   (`takeSnapshot` / `stepHistory`).
-- `localStorage` keys, all prefixed `plank.`:
+- `localStorage` keys, all prefixed `plank.` (or the `storagePrefix` an
+  embedding page passes to `Plank.mount`; with `remember: false` they live
+  in memory only). Every access goes through the viewer's store
+  (`createStore` in `storage.js`), never `localStorage` directly:
   - display preferences, shared by every viewer: `theme`, `accent`, `ink`,
     `font`, `size`, `density`, `controls`, `minimal`, `query`, `fullQuery`,
     `pickerWidth`, `countsHeight`, `detailWidth`, `naText`, `naCustom`,
@@ -303,6 +309,15 @@ the same function (`datasetFromColumns` in `load.js`).
   - per data set (keyed by a **fingerprint** of the data, `markers.js`):
     `plank.marks.<fp>` and `plank.views.<fp>`. Password files keep these
     in memory only.
+  - `plank.migrated`: written once old `pqview.*` keys have been copied
+    (only when there were any). Clearing keeps it.
+- **The embedding API** (`mount(el, x, opts)` in `index.js`, documented in
+  the README): `opts` sets the storage prefix, `remember` and `allowOpen`;
+  the returned handle opens files and tables, sets the theme and minimal
+  view (an `override` shared by the tabs, shown but never saved) and clears
+  saved data. `API_VERSION` in `index.js` goes up on any change that breaks
+  a caller; add new things without breaking old calls where possible, and
+  note every change in `NEWS.md`.
 
 ### CSS (`plank.css`)
 
@@ -414,6 +429,7 @@ The most common confusing failure is testing an old demo page.
 | srcjs/ | `npm test` | Unit tests (about 1 s) |
 | srcjs/ | `npm run e2e` | End-to-end tests in Chrome (a few minutes) |
 | srcjs/ | `BROWSER=webkit npm run e2e` | The same in WebKit (Safari's engine) |
+| srcjs/ | `npm run e2e:embed` | The embedding API on a plain page (seconds; also with `BROWSER=webkit`) |
 | srcjs/ | `SHOTS=/some/dir npm run e2e` | Also save screenshots there |
 | srcjs/ | `npx playwright install webkit` | Download WebKit for Playwright |
 | root | `Rscript examples/make-demo.R` | demo.html, demo-locked.html, demo-expected.json |
@@ -473,6 +489,9 @@ The version appears in four places; keep them equal:
 - `srcjs/package.json` (`"version"`)
 - `srcjs/package-lock.json` (twice, near the top)
 
+`Plank.version` comes from `srcjs/package.json` at build time. Add the
+release's changes to `NEWS.md`.
+
 ### The website
 
 <https://jossammil.github.io/plank/> is built from this repository by the
@@ -503,6 +522,7 @@ from `srcjs/`; commit `site/bench.json`.
 | JS unit | `srcjs/test/*.test.js` | `npm test` (node:test) | Pure logic: store, filters, query, CSV, exports, import, crypto, views, appearance, counts |
 | R | `tests/testthat/` | `devtools::test()` | Payload building, encoding, saving, views, encryption round trips |
 | End-to-end | `srcjs/test-e2e/e2e.mjs` | `npm run e2e` | The real page in Chrome / WebKit: filters, queries, exports, keyboard, tabs, password files... |
+| Embedding | `srcjs/test-e2e/embed.mjs` | `npm run e2e:embed` | `Plank.mount` options and handle on a plain page: storage prefix, `remember`, `allowOpen`, `openTable`, `setTheme`, `clearSaved`, `Plank.ui` |
 
 How the e2e test knows the right answers: `make-demo.R` applies the same
 filters in R and writes the counts to `examples/demo-expected.json`; the

@@ -1,5 +1,8 @@
 // Bundles the viewer (app + hyparquet) into one classic script for htmlwidgets.
 import { build } from 'esbuild'
+import { readFileSync } from 'node:fs'
+
+const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
 
 const result = await build({
   entryPoints: ['src/index.js'],
@@ -10,6 +13,7 @@ const result = await build({
   platform: 'browser',
   target: ['es2020'],
   legalComments: 'none',
+  define: { __PLANK_VERSION__: JSON.stringify(version) },
   banner: {
     js: '/*! Plank viewer. Bundles hyparquet and hyparquet-writer (MIT, (c) Hyperparam) and ' +
       'fflate and fzstd (MIT, (c) Arjun Barrett); see the COPYRIGHTS file of the plank R package. */',
