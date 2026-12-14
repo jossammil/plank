@@ -9,3 +9,4 @@ examples/*.html
 !examples/*.plank.html
 site-dist/
 examples/bench/
+CLAUDE.local.md
