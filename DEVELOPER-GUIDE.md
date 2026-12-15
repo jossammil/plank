@@ -94,7 +94,7 @@ plank/
 │   ├── bench.R                          size and speed numbers for the site (R side)
 │   └── *.html                           generated pages (only viewer.plank.html is committed)
 ├── site/                                the website: index.template.html and bench.json
-├── .github/workflows/                   CI: R-CMD-check.yaml, js.yaml, pages.yaml
+├── .github/workflows/                   CI: R-CMD-check.yaml, js.yaml, pages.yaml, notify-apps.yaml
 ├── README.md                            user documentation
 └── DEVELOPER-GUIDE.md                   this file
 ```
@@ -547,6 +547,7 @@ payload made by R (to test that R's encryption decrypts in JavaScript).
 | `R-CMD-check.yaml` | `R CMD check --as-cran` on macOS, Windows and Ubuntu (two R versions); a job that installs from GitHub with `remotes::install_github()` and saves a viewer |
 | `js.yaml` | Unit tests; a check that the committed bundle matches the sources; e2e in Chromium and WebKit (builds the demo first) |
 | `pages.yaml` | Builds the website (landing page, demo, blank viewer) and publishes it with GitHub Pages |
+| `notify-apps.yaml` | After `js` passes on `main`, asks the apps that bundle Plank's viewer (denr, plank-compare) to update now. Needs an `APPS_DISPATCH_TOKEN` secret; without it, those apps still pick up a new build at their daily check |
 
 Results: the Actions tab on GitHub, or `gh run list` / `gh run view <id>
 --log-failed` in a terminal.

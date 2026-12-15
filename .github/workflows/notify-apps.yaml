@@ -1,0 +1,35 @@
+# After Plank's own tests (the js workflow) pass on main, ask the apps that
+# bundle it to update now rather than at their daily check:
+#   denr-app (update-plank.yaml)
+#   plank-compare (update-plank.yml)
+# Needs an APPS_DISPATCH_TOKEN secret: a fine-grained personal access token
+# with "Actions: read and write" on jossammil/denr-app and
+# jossammil/plank-compare. Without it this does nothing, and the apps still
+# update daily.
+name: notify-apps
+
+on:
+  workflow_run:
+    workflows: [js]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  notify:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.APPS_DISPATCH_TOKEN }}
+    steps:
+      - name: Ask the apps to update
+        if: env.GH_TOKEN != ''
+        run: |
+          gh workflow run update-plank.yaml --repo jossammil/denr-app --ref main
+          gh workflow run update-plank.yml --repo jossammil/plank-compare --ref main
+          echo "Asked denr and plank-compare to update Plank." >> "$GITHUB_STEP_SUMMARY"
+      - name: No token
+        if: env.GH_TOKEN == ''
+        run: echo "APPS_DISPATCH_TOKEN is not set, so the apps pick this up at their daily check." >> "$GITHUB_STEP_SUMMARY"
