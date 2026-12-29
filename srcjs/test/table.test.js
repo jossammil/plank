@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { tableToColumns } from '../src/table.js'
+import { tableToColumns, viewRows } from '../src/table.js'
 import { datasetFromColumns } from '../src/load.js'
 
 test('columns keep the types their values have; anything mixed is text', () => {
@@ -59,4 +59,38 @@ test('the columns open as a dataset', async () => {
   assert.equal(x.type, 'number')
   assert.equal(x.integer, true)
   assert.notEqual((await ds.column('y')).type, 'number')
+})
+
+test('viewRows gives the rows shown as plain values, in the form openTable takes', async () => {
+  const table = {
+    columns: ['id', 'when', 'ok', 'group', 'rate'],
+    rows: [[1, '2024-03-01', true, 'a', 0.5], [2, null, false, 'b', null], [3, '2024-03-05', null, null, 2]],
+    types: { id: 'integer', when: 'date', ok: 'boolean', group: 'text', rate: 'number' },
+  }
+  const ds = datasetFromColumns(tableToColumns(table), {})
+  const cols = await Promise.all(table.columns.map((name) => ds.column(name)))
+  // Sorted the other way round, the second row filtered out.
+  const out = viewRows(cols, Uint32Array.from([2, 0]))
+  assert.deepEqual(out, {
+    columns: table.columns, types: table.types,
+    rows: [[3, '2024-03-05', null, null, 2], [1, '2024-03-01', true, 'a', 0.5]],
+    start: 0, total: 2,
+  })
+  const again = datasetFromColumns(tableToColumns(out), {})
+  const back = await Promise.all(out.columns.map((name) => again.column(name)))
+  assert.deepEqual(viewRows(back, Uint32Array.from([0, 1])).rows, out.rows, 'round trip')
+})
+
+test('viewRows takes a slice, and odd limits do no harm', async () => {
+  const ds = datasetFromColumns(tableToColumns({ columns: [{ name: 'n', values: [0, 1, 2, 3, 4] }] }), {})
+  const col = await ds.column('n')
+  const view = Uint32Array.from([4, 3, 2, 1, 0])
+  const n = (o) => viewRows([col], view, o).rows.map((r) => r[0])
+  assert.deepEqual(n({ start: 1, limit: 2 }), [3, 2])
+  assert.deepEqual(n({ start: 4, limit: 10 }), [0])
+  assert.deepEqual(n({ start: 99 }), [])
+  assert.deepEqual(n({ limit: 0 }), [])
+  assert.deepEqual(n({ limit: -3 }), [])
+  assert.deepEqual(n({ limit: Infinity }), [4, 3, 2, 1, 0])
+  assert.deepEqual(n({ start: 'x', limit: null }), [4, 3, 2, 1, 0])
 })

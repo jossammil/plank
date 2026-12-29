@@ -1,3 +1,15 @@
+# plank 0.16.0
+
+## For pages that embed Plank
+
+* The handle `Plank.mount()` returns now says what is on screen, after the
+  reader's filters, search, sort and column choices: `getView()` (row
+  numbers), `getColumns()` (names and types) and `getRows({ start, limit })`
+  (the values, in the form `openTable()` takes).
+* `onChange(fn)` calls `fn` when that changes, and returns a function that
+  stops it.
+* `Plank.apiVersion` stays 1: nothing that worked before changed.
+
 # plank 0.15.0
 
 ## For pages that embed Plank

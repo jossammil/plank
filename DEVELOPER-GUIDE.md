@@ -271,7 +271,7 @@ the same function (`datasetFromColumns` in `load.js`).
 | `palette.js` | The Ctrl/Cmd+K command palette and its fuzzy matching |
 | `dom.js` | `h()` element helper, `debounce`, `idle` |
 | `storage.js` | Browser storage under one prefix (`createStore`), `storedItems`/`clearStored`, the pqview → plank key migration |
-| `table.js` | `openTable`: typed columns from a table an embedding page passes in |
+| `table.js` | `openTable`: typed columns from a table an embedding page passes in; `getRows`: the rows shown, back out |
 | `ui.js` | `Plank.ui`: the local badge, theme and reset buttons shared with embedding pages |
 | **Output** | |
 | `csv.js` | CSV writer, missing-value text |
@@ -313,9 +313,10 @@ the same function (`datasetFromColumns` in `load.js`).
     (only when there were any). Clearing keeps it.
 - **The embedding API** (`mount(el, x, opts)` in `index.js`, documented in
   the README): `opts` sets the storage prefix, `remember` and `allowOpen`;
-  the returned handle opens files and tables, sets the theme and minimal
-  view (an `override` shared by the tabs, shown but never saved) and clears
-  saved data. `API_VERSION` in `index.js` goes up on any change that breaks
+  the returned handle opens files and tables, says what is on screen
+  (`getView`, `getColumns`, `getRows`, `onChange`; `viewRows` in `table.js`
+  makes the values), sets the theme and minimal view (an `override` shared
+  by the tabs, shown but never saved) and clears saved data. `API_VERSION` in `index.js` goes up on any change that breaks
   a caller; add new things without breaking old calls where possible, and
   note every change in `NEWS.md`.
 
@@ -522,7 +523,7 @@ from `srcjs/`; commit `site/bench.json`.
 | JS unit | `srcjs/test/*.test.js` | `npm test` (node:test) | Pure logic: store, filters, query, CSV, exports, import, crypto, views, appearance, counts |
 | R | `tests/testthat/` | `devtools::test()` | Payload building, encoding, saving, views, encryption round trips |
 | End-to-end | `srcjs/test-e2e/e2e.mjs` | `npm run e2e` | The real page in Chrome / WebKit: filters, queries, exports, keyboard, tabs, password files... |
-| Embedding | `srcjs/test-e2e/embed.mjs` | `npm run e2e:embed` | `Plank.mount` options and handle on a plain page: storage prefix, `remember`, `allowOpen`, `openTable`, `setTheme`, `clearSaved`, `Plank.ui` |
+| Embedding | `srcjs/test-e2e/embed.mjs` | `npm run e2e:embed` | `Plank.mount` options and handle on a plain page: storage prefix, `remember`, `allowOpen`, `openTable`, `getView`, `getColumns`, `getRows`, `onChange`, `setTheme`, `clearSaved`, `Plank.ui` |
 
 How the e2e test knows the right answers: `make-demo.R` applies the same
 filters in R and writes the counts to `examples/demo-expected.json`; the
