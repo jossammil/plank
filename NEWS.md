@@ -10,6 +10,13 @@
   stops it.
 * `Plank.apiVersion` stays 1: nothing that worked before changed.
 
+## Speed
+
+* Sorting a long table is about six times faster. On 1.5 million rows a click
+  on a number column took about 425 ms and now takes under 70 ms, in Chrome
+  and Safari's engine. The first sort of a text column still has to rank its
+  text, which takes longer (about 1.3 s there); later sorts of it are fast.
+
 # plank 0.15.0
 
 ## For pages that embed Plank

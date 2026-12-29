@@ -2,6 +2,7 @@
 // Everything here is pure: columns in, a Uint32Array of row indices out.
 
 import { displayText, lowerText, sortKey } from './store.js'
+import { radixSort, RADIX_ROWS } from './rowsort.js'
 
 /**
  * Filter spec for one column:
@@ -279,10 +280,15 @@ function applySearch(mask, cols, search, regex, invert) {
   for (let i = 0; i < n; i++) if (mask[i] && all[i] !== keep) mask[i] = 0
 }
 
-/** Stable multi-key sort of row indices; missing values always sort last. */
-export function sortView(view, sort) {
+/**
+ * Multi-key sort of row indices, which arrive in ascending order; rows that
+ * tie keep it. Missing values always sort last. Long views are radix-sorted
+ * (rowsort.js), with the same result.
+ */
+export function sortView(view, sort, radixRows = RADIX_ROWS) {
   if (!sort.length) return view
   const keys = sort.map((s) => sortKey(s.col))
+  if (view.length >= radixRows) return radixSort(view, keys, sort.map((s) => s.dir === 'desc'))
   const dirs = sort.map((s) => (s.dir === 'desc' ? -1 : 1))
   const k = keys.length
   if (k === 1) {
