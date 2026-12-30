@@ -19,7 +19,13 @@ save_plank(demo, "examples/demo.html", title = "Plank demo",
       where = "age >= 65 AND region = 'West'",
       sort = "-income"
     ),
-    "Region by enrolment" = plank_view(counts = c("region", "enrolled"))
+    "Region by enrolment" = plank_view(counts = c("region", "enrolled")),
+    "Income for age" = plank_view(
+      columns = c("record_id", "state", "age", "income", "per_year"),
+      calculated = c(per_year = "income / age"),
+      where = "per_year > 1000",
+      sort = "-per_year"
+    )
   ))
 cat(sprintf(
   "demo.html: %d x %d, %.1f MB, written in %.1fs\n",
@@ -149,6 +155,8 @@ expected <- list(
 
   # Views
   view_older_west = sum(demo$age >= 65 & demo$region == "West", na.rm = TRUE),
+  view_per_year = sum(demo$income / demo$age > 1000, na.rm = TRUE),
+  view_per_year_first = demo$record_id[which.max(demo$income / demo$age)],
   view_older_west_first = {
     keep <- which(demo$age >= 65 & demo$region == "West")
     demo$record_id[keep[order(-demo$income[keep], keep, na.last = TRUE)][1]]

@@ -1,6 +1,6 @@
-// Saved views: named states of the table (columns and their order, pinned
-// columns, column filters, search, WHERE query, sort, the Counts panel and the
-// summary row) that can be switched between. Views are kept per data set in the browser, and a
+// Saved views: named states of the table (columns and their order, the
+// formulas of calculated ones, pinned columns, column filters, search, WHERE
+// query, sort, the Counts panel and the summary row) that can be switched between. Views are kept per data set in the browser, and a
 // report's author can add views from R (see plank_view()).
 
 import { FIGURES } from './figures.js'
@@ -48,7 +48,8 @@ export function specFromView(stored, col, emptySpec) {
  * Builds a view from the viewer's state.
  * @param {object} s { columns, specs: [name, spec][], colOf(name), search, searchRegex,
  *   searchInvert, where, whereInvert, sort: {name, dir}[], pinned: string[], counts,
- *   summary: the summary row's chosen figures by column name, or null when it is off }
+ *   summary: the summary row's chosen figures by column name, or null when it is off,
+ *   calculated: { name, text }[], the formulas the view needs }
  */
 export function makeView(name, s) {
   const filters = []
@@ -72,7 +73,17 @@ export function makeView(name, s) {
       .sort((a, b) => (a[0] < b[0] ? -1 : 1)),
     counts: s.counts ? cleanCounts(s.counts) : null,
     summary: cleanSummary(s.summary, s.columns),
+    calculated: cleanFormulas(s.calculated),
   }
+}
+
+function cleanFormulas(list) {
+  const seen = new Set()
+  return (Array.isArray(list) ? list : []).filter((f) => {
+    if (!f || typeof f.name !== 'string' || !f.name || typeof f.text !== 'string' || !f.text.trim() || seen.has(f.name)) return false
+    seen.add(f.name)
+    return true
+  }).map(({ name, text }) => ({ name, text }))
 }
 
 // The summary row's figures: { income: 'median' }, or {} when each column
@@ -130,6 +141,7 @@ export function normalizeView(raw) {
     counts: raw.counts == null ? null : cleanCounts(Array.isArray(raw.counts) || typeof raw.counts === 'string'
       ? { by: strings(raw.counts) } : raw.counts),
     summary: cleanSummary(raw.summary),
+    calculated: cleanFormulas(raw.calculated),
   }
 }
 
@@ -144,6 +156,7 @@ export function viewSignature(v) {
     v.search, v.searchRegex, v.searchInvert, v.where, v.whereInvert, v.sort.map((x) => [x.name, x.dir]),
     v.pinned || [],
     v.formats || [],
+    (v.calculated || []).map((f) => [f.name, f.text]).sort((a, b) => (a[0] < b[0] ? -1 : 1)),
   ])
 }
 
@@ -197,8 +210,8 @@ const R_WORDS = new Set(['if', 'else', 'repeat', 'while', 'function', 'for', 'in
 const rName = (s) => (/^(?:[A-Za-z]|\.(?![0-9]))[A-Za-z0-9._]*$/.test(s) && !R_WORDS.has(s) ? s : rString(s))
 
 /**
- * A view without the columns added in the browser (marks and calculated
- * columns), for R, whose data does not have them.
+ * A view without the columns R cannot be told about: marks, and calculated
+ * columns that need them.
  * @param {object} v a view
  * @param {Set<string>} added their names
  * @returns {{ view: object, left: string[], filtered: string[] }} the names left out, and
@@ -218,6 +231,7 @@ export function viewWithout(v, added) {
       pinned: (v.pinned || []).filter(keep),
       counts: v.counts && by.some(keep) ? { ...v.counts, by: by.filter(keep) } : null,
       summary: v.summary ? Object.fromEntries(Object.entries(v.summary).filter(([name]) => keep(name))) : null,
+      calculated: (v.calculated || []).filter((f) => keep(f.name)),
     },
     left,
     filtered: v.filters.filter(([name, s]) => !keep(name) && !s.paused).map(([name]) => name),
@@ -235,6 +249,9 @@ export function viewWithout(v, added) {
 export function viewToR(v, where, name = '', notes = []) {
   const args = []
   args.push(`columns = ${v.columns.length ? rVector(v.columns) : 'character(0)'}`)
+  if (v.calculated && v.calculated.length) {
+    args.push(`calculated = c(${v.calculated.map((f) => `${rName(f.name)} = ${rString(f.text)}`).join(', ')})`)
+  }
   if (where) args.push(`where = ${rString(where)}`)
   if (v.pinned && v.pinned.length) args.push(`pin = ${rVector(v.pinned)}`)
   if (v.sort.length) args.push(`sort = ${rVector(v.sort.map((s) => (s.dir === 'desc' ? '-' : '') + s.name))}`)

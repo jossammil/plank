@@ -10,7 +10,8 @@ plank_view(
   sort = NULL,
   counts = NULL,
   pin = NULL,
-  summary = NULL
+  summary = NULL,
+  calculated = NULL
 )
 }
 \arguments{
@@ -36,6 +37,13 @@ view when scrolling sideways. They must be among those shown.}
 \item{summary}{Show the summary row when the view is used: \code{TRUE} for each
 column's usual figure, or a named character vector such as
 \code{c(income = "median")}; see \code{\link[=plank]{plank()}}. \code{NULL} leaves the row as it is.}
+
+\item{calculated}{Calculated columns the view adds: a named character vector
+of formulas in the viewer's query syntax, such as
+\code{c(income_k = "income / 1000", older = "age >= 65")}. They can be used in
+the other arguments like any column, and follow the starting columns when
+\code{columns} is \code{NULL}. The browser works them out when the view is used, so
+your data in R does not change.}
 }
 \value{
 A \code{plank_view} object.
@@ -60,7 +68,12 @@ if (interactive()) {
         where = "mpg > 25",
         sort = "-mpg"
       ),
-      "By cylinders" = plank_view(counts = c("cyl", "gear"))
+      "By cylinders" = plank_view(counts = c("cyl", "gear")),
+      "Power to weight" = plank_view(
+        columns = c("mpg", "hp", "wt", "hp_per_ton"),
+        calculated = c(hp_per_ton = "ROUND(hp / wt, 1)"),
+        sort = "-hp_per_ton"
+      )
     )
   )
 }

@@ -26,6 +26,12 @@
 #' @param summary Show the summary row when the view is used: `TRUE` for each
 #'   column's usual figure, or a named character vector such as
 #'   `c(income = "median")`; see [plank()]. `NULL` leaves the row as it is.
+#' @param calculated Calculated columns the view adds: a named character vector
+#'   of formulas in the viewer's query syntax, such as
+#'   `c(income_k = "income / 1000", older = "age >= 65")`. They can be used in
+#'   the other arguments like any column, and follow the starting columns when
+#'   `columns` is `NULL`. The browser works them out when the view is used, so
+#'   your data in R does not change.
 #'
 #' @return A `plank_view` object.
 #' @seealso [plank()]
@@ -38,13 +44,18 @@
 #'         where = "mpg > 25",
 #'         sort = "-mpg"
 #'       ),
-#'       "By cylinders" = plank_view(counts = c("cyl", "gear"))
+#'       "By cylinders" = plank_view(counts = c("cyl", "gear")),
+#'       "Power to weight" = plank_view(
+#'         columns = c("mpg", "hp", "wt", "hp_per_ton"),
+#'         calculated = c(hp_per_ton = "ROUND(hp / wt, 1)"),
+#'         sort = "-hp_per_ton"
+#'       )
 #'     )
 #'   )
 #' }
 #' @export
 plank_view <- function(columns = NULL, where = NULL, sort = NULL, counts = NULL, pin = NULL,
-                       summary = NULL) {
+                       summary = NULL, calculated = NULL) {
   check_names_arg(columns, "columns")
   check_names_arg(pin, "pin")
   check_names_arg(sort, "sort")
@@ -56,9 +67,10 @@ plank_view <- function(columns = NULL, where = NULL, sort = NULL, counts = NULL,
     stop("`where` must be a single string.", call. = FALSE)
   }
   check_summary_arg(summary)
+  check_calculated_arg(calculated)
   structure(
     list(columns = columns, where = where, sort = sort, counts = counts, pin = pin,
-         summary = if (!isFALSE(summary)) summary),
+         summary = if (!isFALSE(summary)) summary, calculated = if (length(calculated)) calculated),
     class = "plank_view"
   )
 }
@@ -67,9 +79,10 @@ plank_view <- function(columns = NULL, where = NULL, sort = NULL, counts = NULL,
 print.plank_view <- function(x, ...) {
   cat("<plank_view>\n")
   show <- function(label, value) {
-    if (!is.null(value)) cat(sprintf("  %-8s %s\n", label, paste(value, collapse = ", ")))
+    if (!is.null(value)) cat(sprintf("  %-10s %s\n", label, paste(value, collapse = ", ")))
   }
   show("columns", x$columns)
+  show("calculated", if (length(x$calculated)) paste(names(x$calculated), "=", x$calculated))
   show("where", x$where)
   show("pin", x$pin)
   show("sort", x$sort)
@@ -200,7 +213,31 @@ browser_summary <- function(summary, names, context = "") {
   as.list(summary)
 }
 
-# Views as a list the browser reads: list(name, columns, where, sort, pinned, counts, summary).
+# `calculated` is a named vector of formulas, such as c(income_k = "income / 1000").
+# The browser reads the formulas, and says there what is wrong with one.
+check_calculated_arg <- function(calculated) {
+  if (is.null(calculated)) return(invisible())
+  if (is.list(calculated) && all(vapply(calculated, function(f) is.character(f) && length(f) == 1L, NA))) calculated <- unlist(calculated)
+  labels <- names(calculated)
+  if (!is.character(calculated) || anyNA(calculated) || any(!nzchar(trimws(calculated))) ||
+      (length(calculated) && (is.null(labels) || anyNA(labels) || any(!nzchar(trimws(labels)))))) {
+    stop("`calculated` must be a named vector of formulas, such as c(income_k = \"income / 1000\").", call. = FALSE)
+  }
+  twice <- labels[duplicated(tolower(labels))]
+  if (length(twice)) stop("`calculated` names '", twice[1L], "' twice.", call. = FALSE)
+  invisible()
+}
+
+# Calculated columns as the browser reads them: list(list(name, text), ...).
+browser_calculated <- function(calculated, names, context = "") {
+  taken <- names(calculated)[tolower(names(calculated)) %in% tolower(names)]
+  if (length(taken)) {
+    stop("`calculated` in ", context, "cannot be called '", taken[1L], "': the data has a column of that name.", call. = FALSE)
+  }
+  unname(Map(function(name, text) list(name = name, text = text), names(calculated), as.character(calculated)))
+}
+
+# Views as a list the browser reads: list(name, columns, calculated, where, sort, pinned, counts, summary).
 browser_views <- function(views, names, default_columns) {
   if (is.null(views)) return(NULL)
   if (inherits(views, "plank_view")) {
@@ -222,11 +259,14 @@ browser_views <- function(views, names, default_columns) {
       v <- do.call(plank_view, v)
     }
     context <- sprintf("view '%s' ", label)
+    calculated <- browser_calculated(v$calculated, names, context)
+    names <- c(names, names(v$calculated))
     if (!is.null(v$columns)) check_known(v$columns, names, "columns", context)
     if (!is.null(v$counts)) check_known(v$counts, names, "counts", context)
-    shown <- if (is.null(v$columns)) default_columns else v$columns
+    shown <- if (is.null(v$columns)) c(default_columns, names(v$calculated)) else v$columns
     out <- list(name = trimws(label))
     if (!is.null(v$columns)) out$columns <- as.list(v$columns)
+    if (length(calculated)) out$calculated <- calculated
     if (!is.null(v$where) && nzchar(trimws(v$where))) out$where <- v$where
     if (!is.null(v$sort)) out$sort <- browser_sort(v$sort, names, shown, context)
     if (!is.null(v$pin)) out$pinned <- browser_pin(v$pin, names, shown, context)

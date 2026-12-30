@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { buildColumn, cellText, typeTag } from '../src/store.js'
 import {
-  readFormula, buildCalculated, brokenCalculated, formulaName, formulaUses, dependents, circleProblem, renameInFormula,
+  readFormula, buildCalculated, brokenCalculated, formulaName, formulaUses, dependents, circleProblem, renameInFormula, formulasBehind,
   serializeFormulas, deserializeFormulas,
 } from '../src/calc.js'
 import { makeMarker, setMarks } from '../src/markers.js'
@@ -169,6 +169,16 @@ test('formulas that use one another', () => {
   // a column whose own formula is broken
   const broken = brokenCalculated('x', 'gone', 4, 'no')
   assert.throws(() => buildCalculated('y', 'x + 1', readFormula('x + 1', ['x']), () => broken, 4), /The formula of 'x' does not work/)
+})
+
+test('the formulas behind some columns', () => {
+  const list = [{ name: 'x', text: 'a * 2', tag: 'int' }, { name: 'y', text: 'x + b' }, { name: 'z', text: 'b' }, { name: 'w', text: 'W2 +' }]
+  const all = ['a', 'b', 'x', 'y', 'z', 'w']
+  const names = (...of) => formulasBehind(of, list, all).map((f) => f.name)
+  assert.deepEqual(names('a', 'y'), ['x', 'y'])
+  assert.deepEqual(names('z', 'w', 'gone'), ['z', 'w'])
+  assert.deepEqual(names('a'), [])
+  assert.deepEqual(formulasBehind(['x'], list, all), [{ name: 'x', text: 'a * 2' }])
 })
 
 test('renaming a column changes the formulas that use it', () => {
