@@ -256,6 +256,7 @@ the same function (`datasetFromColumns` in `load.js`).
 | `query.js` | The WHERE language: tokenizer, parser, evaluator |
 | `sql.js` | Writes all filters as one WHERE condition ("See Query") |
 | `textsort.js` | Fast natural-order ranks for sorting text |
+| `rowsort.js` | The radix sort behind every long sort. Its loops are small functions on purpose: inside one long function, WebKit ran the decimal sort about six times slower. Time a change in the real page, several times, in both browsers |
 | `format.js` | Number/date formatting and parsing; time zones |
 | **UI parts** | |
 | `index.js` | Wires everything together; the shell (tabs, open, blank page); toolbar, header, query bar, undo, views panel, export menu, shortcuts, palette glue |
