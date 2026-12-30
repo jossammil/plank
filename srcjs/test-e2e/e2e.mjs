@@ -13,6 +13,9 @@ import { execFileSync } from 'node:child_process'
 import os from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import path from 'node:path'
+import { inflateRawSync } from 'node:zlib'
+import { decodeQR } from 'qr/decode.js'
+import { CLIP_PAGE, OPENER, ClipReader } from '../vendor/clip/src/clipcode.js'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const demo = path.join(root, 'examples/demo.html')
@@ -631,6 +634,146 @@ if (engine === 'chromium') {
   }
 }
 await page.keyboard.press('Escape')
+await clear()
+
+// ---- QR codes -----------------------------------------------------------
+// The codes on the screen are read back as a camera would, with another library.
+{
+  const pop = page.locator('.pqv-qr')
+  /** The text of a code: one bit per pixel comes back from the page. */
+  const readCode = (w, bits) => {
+    const rgba = new Uint8Array(w * w * 4)
+    for (let i = 0; i < w * w; i++) rgba.fill(bits[i] === '1' ? 255 : 0, i * 4, i * 4 + 3)
+    for (let i = 3; i < rgba.length; i += 4) rgba[i] = 255
+    return decodeQR({ width: w, height: w, data: rgba })
+  }
+  const scan = async (selector = '.pqv-qr-code') => {
+    const { w, bits } = await page.evaluate((sel) => {
+      const c = document.querySelector(sel)
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data
+      let bits = ''
+      for (let i = 0; i < d.length; i += 4) bits += d[i] > 127 ? '1' : '0'
+      return { w: c.width, bits }
+    }, selector)
+    return readCode(w, bits)
+  }
+  const inflate = (b) => new Uint8Array(inflateRawSync(b))
+  const textOf = async (code) => {
+    const r = new ClipReader()
+    r.add(code)
+    return r.text(inflate)
+  }
+  /** Selects the first rows and columns. */
+  const select = (rows, cols) => page.evaluate(([rows, cols]) => {
+    const g = document.querySelector('.pqv').plank.grid
+    g.scroller.focus({ preventScroll: true })
+    g.setCursor(0, 1)
+    g.setCursor(rows - 1, cols, true)
+  }, [rows, cols])
+  await select(3, 3)
+  await page.keyboard.press('q')
+  check('Q shows the selected cells as a code', await pop.locator('.pqv-pop-title').innerText(), 'QR code of 9 selected cells')
+  const code = await scan()
+  check('  the code is a link to the page that shows the text', code.startsWith(CLIP_PAGE + '#'), true)
+  const shown = (await textOf(code)).split('\n').map((l) => l.split('\t'))
+  check('  three rows of three, without column names', shown.map((r) => r.length).join(), '3,3,3')
+  check('  the first cell', shown[0][0], 'R000001')
+  check('  it says how much it holds', /^One code, \d+ characters$/.test(await pop.locator('.pqv-qr-about').innerText()), true)
+  check('  one code needs no speed or opener', [await pop.locator('.pqv-qr-moving').isVisible(), await pop.locator('.pqv-qr-opener').isVisible()].join(), 'false,false')
+  await pop.getByText('Column names').click()
+  check('  with column names', (await textOf(await scan())).split('\n')[0], 'record_id\tstate\tregion')
+  await pop.getByText('Plain text, without a link').click()
+  check('  plain text is the text itself', (await scan()).split('\n').slice(0, 2).join('|'), `record_id\tstate\tregion|${shown[0].join('\t')}`)
+  if (shots) await page.screenshot({ path: `${shots}/${engine}-qr-one.png` })
+  await page.keyboard.press('q')
+  check('  Q again closes it', await pop.count(), 0)
+  await select(1, 1)
+  await page.keyboard.press('q')
+  check('one cell is just its text', await textOf(await scan()), 'R000001')
+  await page.keyboard.press('Escape')
+  check('  Esc closes it', await pop.count(), 0)
+
+  // 25 rows with missing values: the same text as copying gives, to the letter.
+  await select(25, 5)
+  const copied = await page.evaluate(async () => {
+    const { execCommand } = document
+    const write = navigator.clipboard && navigator.clipboard.writeText
+    let text = null
+    document.execCommand = () => {
+      text = document.activeElement.value
+      return true
+    }
+    if (write) navigator.clipboard.writeText = async (t) => { text = t }
+    document.querySelector('.pqv').plank.copySelection()
+    await new Promise((r) => setTimeout(r, 100))
+    document.execCommand = execCommand
+    if (write) navigator.clipboard.writeText = write
+    return text
+  })
+  await page.keyboard.press('q')
+  check('the code holds what copying gives', (await textOf(await scan())) + '\n' === copied, true)
+  await page.keyboard.press('Escape')
+
+  // More than one code holds: read them as they go by.
+  await select(400, 5)
+  await page.keyboard.press('q')
+  check('longer text moves', /^Moving codes, [\d,]+ characters\. The phone needs any \d+ or so/.test(await pop.locator('.pqv-qr-about').innerText()), true)
+  check('  the small code opens the page', await scan('.pqv-qr-opener'), `${CLIP_PAGE}#${OPENER}`)
+  if (shots) await page.screenshot({ path: `${shots}/${engine}-qr-moving.png` })
+  const film = () => page.evaluate(async () => {
+    const seen = new Map()
+    const end = performance.now() + 5000
+    while (performance.now() < end) {
+      const c = document.querySelector('.pqv-qr-code')
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data
+      let bits = ''
+      for (let i = 0; i < d.length; i += 4) bits += d[i] > 127 ? '1' : '0'
+      seen.set(bits, c.width)
+      await new Promise((r) => setTimeout(r, 40))
+    }
+    return Array.from(seen)
+  })
+  const reader = new ClipReader()
+  for (const [bits, w] of await film()) if (!reader.payload) reader.add(readCode(w, bits))
+  check('  the codes give all of it back', reader.payload ? (await reader.text(inflate)).split('\n').length : `${reader.have} of ${reader.need}`, 400)
+  await pop.locator('.pqv-btn', { hasText: 'Pause' }).click()
+  const still = await scan()
+  await page.waitForTimeout(500)
+  check('  Pause holds a code still', (await scan()) === still, true)
+  await pop.locator('.pqv-btn', { hasText: 'Play' }).click()
+  await pop.locator('[data-speed="slow"]').click()
+  check('  Slow makes smaller codes, more of them', (await scan()).length < still.length, true)
+  // The window's timer ends with it.
+  const canvas = await pop.locator('.pqv-qr-code').elementHandle()
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(600)
+  const paints = await canvas.evaluate(async (c) => {
+    let n = 0
+    const g = c.getContext('2d')
+    const fill = g.fillRect.bind(g)
+    g.fillRect = (...a) => { n++; fill(...a) }
+    await new Promise((r) => setTimeout(r, 900))
+    return n
+  })
+  check('  closing it stops the codes', paints, 0)
+
+  // The whole table, from the Export menu.
+  await page.locator('.pqv-toolbar .pqv-btn', { hasText: 'Export' }).click()
+  await page.locator('.pqv-export-item[data-format="qr"]').click()
+  await pop.waitFor()
+  check('a table too long to scan says so', /too much for QR codes.*Filter the rows/.test(await pop.locator('.pqv-qr-about').innerText()), true)
+  check('  and shows no code', [await pop.locator('.pqv-qr-code').isVisible(), await pop.locator('.pqv-qr-how').isVisible(), await pop.locator('.pqv-opt-item >> visible=true').count()].join(), 'false,false,0')
+  await page.keyboard.press('Escape')
+  await query("record_id IN ('R000001', 'R000002')")
+  await page.locator('.pqv-toolbar .pqv-btn', { hasText: 'Export' }).click()
+  await page.locator('.pqv-export-item[data-format="qr"]').click()
+  await pop.waitFor()
+  check('a filtered table fits', await pop.locator('.pqv-pop-title').innerText(), 'QR code of 2 rows × 10 columns')
+  const table = (await textOf(await scan())).split('\n')
+  check('  with its column names', [table.length, table[0]].join('|'), `3|${shownCols.replace(/\|/g, '\t')}`)
+  await page.keyboard.press('Escape')
+  await query('')
+}
 await clear()
 
 // ---- AND/OR column filters ----------------------------------------------
@@ -2527,7 +2670,7 @@ check('missing values: options', (await naSelect.locator('option').allInnerTexts
 check('missing values: note on R and parquet', /R data and parquet keep real missing values/.test(await page.locator('.pqv-export-na-note').innerText()), true)
 check('missing values: no custom box until Custom', await page.locator('.pqv-export-na-text').isVisible(), false)
 // keyboard: Tab from the last format reaches the select
-await page.locator('.pqv-export-item[data-format="clip"]').focus()
+await page.locator('.pqv-export-item').last().focus()
 await page.keyboard.press('Tab')
 check('missing values: select reachable by Tab', await naSelect.evaluate((e) => e === document.activeElement), true)
 await page.keyboard.press('Escape')

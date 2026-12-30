@@ -7,8 +7,9 @@ import { columnType, tableToColumns, viewRows } from './table.js'
 import { ui, localBadge } from './ui.js'
 import { computeView, facetCounts, emptySpec, isActive, hasFilter, hasOptions, compileRegex } from './filters.js'
 import { parseQuery, compileQuery, evaluateQuery, resolveColumn, QueryError } from './query.js'
-import { toCSV } from './csv.js'
+import { toCSV, cellValue } from './csv.js'
 import { toXLSX, toRDS, toParquet, toTSV, XLSX_MAX_ROWS } from './export.js'
+import { qrPanel, QR_MAX_CELLS } from './qrpanel.js'
 import { Grid } from './grid.js'
 import { formatNumber, formatDate, formatDateTime, makeZone } from './format.js'
 import { typeTag } from './store.js'
@@ -2088,7 +2089,8 @@ function mountInstance(el, x, ctx = {}) {
       { key: 'rds', label: 'R data', ext: 'rds', note: 'readRDS(): factors, dates and time zones kept' },
       { key: 'parquet', label: 'Parquet', ext: 'parquet', note: 'Compact, typed; R, Python, DuckDB' },
       { key: 'clip', label: 'Copy to clipboard', ext: '', note: 'Tab-separated, pastes into a spreadsheet' },
-    ]
+      ctx.qrCode && { key: 'qr', label: 'QR code', ext: '', note: 'Tab-separated, for a phone\'s camera' },
+    ].filter(Boolean)
     const runExport = async (key) => {
       const cols = state.cols
       const view = state.view
@@ -2107,6 +2109,9 @@ function mountInstance(el, x, ctx = {}) {
         case 'parquet':
           download(toParquet(cols, view, opts), 'parquet')
           return 'Downloaded parquet file.'
+        case 'qr':
+          openQR()
+          return ''
         default: {
           const ok = await copyText(toTSV(cols, view, opts))
           if (!ok) throw new Error('The browser did not allow copying; try another format.')
@@ -2826,6 +2831,29 @@ function mountInstance(el, x, ctx = {}) {
         ? `Copied ${r.cells.toLocaleString()} cell${r.cells === 1 ? '' : 's'}${withHeader ? ' with column names' : ''}`
         : 'Copy failed', !ok))
     }
+    // Cells as a QR code for a phone's camera: the ones in range `r`, or
+    // without one the whole table as it is filtered and arranged now.
+    const openQR = (r = null, names = !r) => {
+      const cols = r ? r.cols : state.cols
+      const view = r ? state.view.subarray(r.r0, r.r1 + 1) : state.view
+      const cells = cols.length * view.length
+      const count = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`
+      const make = (header) => {
+        if (!cells) throw new Error('There are no rows to show.')
+        if (cells > QR_MAX_CELLS) return null
+        // One cell is its own text, without the quotes a spreadsheet needs.
+        if (r && cells === 1 && !header && !cols[0].isNull[view[0]]) return cellValue(cols[0], view[0])
+        return toTSV(cols, view, { na: naText(), header, rowNumbers: !r && cols.some((c) => c.marker) }).replace(/\n$/, '')
+      }
+      const box = el.getBoundingClientRect()
+      const at = (exportBtn.getClientRects().length ? exportBtn : grid.cornerBtn).getBoundingClientRect()
+      const { el: pop } = qrPanel({
+        title: r ? `QR code of ${count(cells, 'selected cell')}` : `QR code of ${count(view.length, 'row')} × ${count(cols.length, 'column')}`,
+        make, names,
+        room: { width: box.width, height: Math.max(box.bottom - at.bottom, at.top - box.top) - 16 },
+      })
+      grid.openPop(exportBtn, pop, pop)
+    }
     api.copySelection = (withHeader = false) => {
       const r = grid.range()
       if (r) copyRange(r, withHeader)
@@ -2957,6 +2985,7 @@ function mountInstance(el, x, ctx = {}) {
       if (r) {
         add('Copy the selected cells', () => copyRange(r, false), 'Ctrl/⌘ C')
         add('Copy the selected cells with column names', () => copyRange(r, true))
+        if (ctx.qrCode) add('Show the selected cells as a QR code, for a phone', () => openQR(r), 'Q')
       }
       if (state.cols.length) {
         for (const f of EXPORTS) add(`Export: ${f.label}`, () => runAndReport(() => runExport(f.key)), '', 'Export')
@@ -3030,6 +3059,11 @@ function mountInstance(el, x, ctx = {}) {
         // Part of the table, so it works in the minimal view too.
         case 'summary': setSummary(!prefs.summary); break
         case 'export': exportBtn.click(); break
+        case 'qr':
+          if (!ctx.qrCode || !state.cols.length) break
+          if (grid.pop && grid.pop.el.classList.contains('pqv-qr')) grid.closePop()
+          else openQR(grid.range())
+          break
         case 'views': viewsBtn.click(); break
         case 'appearance': lookBtn.click(); break
         case 'minimal': setMinimal(!prefs.minimal); break
@@ -3165,7 +3199,7 @@ const TAB_OPTIONS = ['digits', 'theme', 'font', 'controls', 'minimal', 'summary'
  * choices replace; `opts` is for a page that embeds Plank.
  * @param {HTMLElement} el the htmlwidget element, or any element to fill
  * @param {object} [x] payload from R (or { title, theme, font, controls, minimal, summary, digits })
- * @param {object} [opts] { storagePrefix: 'plank.', remember: true, allowOpen: true, crossTable: allowOpen }
+ * @param {object} [opts] { storagePrefix: 'plank.', remember: true, allowOpen: true, crossTable: allowOpen, qrCode: true }
  * @returns {object} the viewer handle: { ready, openFiles, openTable, getView, getColumns, getRows,
  *   onChange, setTheme, setMinimal, tabs, active, activate, closeTab, clearSaved, destroy }
  */
@@ -3351,6 +3385,7 @@ export function mount(el, x, opts = {}) {
         // Cross-tables out of sight count again when they are next opened.
         for (const t of crossTabs()) if (tabs[active] === t) t.api.update()
       },
+      qrCode: opts.qrCode !== false,
       openCross: allowCross ? (config) => addCross(tab, config) : null,
       showCross: (setup) => showCross(tab, setup),
       crossTables: () => crossTabs().sort((a, b) => b.seen - a.seen)

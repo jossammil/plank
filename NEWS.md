@@ -1,3 +1,17 @@
+# plank 0.23.0
+
+* **QR codes: text to a phone without a network.** Press `Q` to show the
+  selected cells as a QR code, or the whole filtered table when nothing is
+  selected. **Export** and the command palette have it too. Longer text plays as
+  moving codes.
+* **Any phone** can read them with its camera: the code is a link to a small
+  page that shows the text with a **Copy** button. The text is in the part of
+  the link that browsers do not send to the website. Twiddle's **Scan** reads
+  them on an iPhone. **Plain text, without a link** is there for scanners that
+  just show the text.
+* **For pages that embed Plank:** `qrCode: false` leaves QR codes out. They are
+  on otherwise; `apiVersion` is still 1.
+
 # plank 0.22.0
 
 * **Views keep a cross-table.** **Save view**, in a cross-table's tab, saves

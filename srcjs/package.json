@@ -1,6 +1,6 @@
 {
   "name": "plank-js",
-  "version": "0.22.0",
+  "version": "0.23.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -17,6 +17,7 @@
   },
   "devDependencies": {
     "esbuild": "^0.28.2",
-    "playwright": "^1.65.0"
+    "playwright": "^1.65.0",
+    "qr": "0.7.2"
   }
 }

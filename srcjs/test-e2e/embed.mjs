@@ -277,6 +277,31 @@ check('the function onChange returns stops it', await p.evaluate(async (table) =
   check('closing the data closes its cross-table, not the other tab', e.left, [['other'], 0, 5])
 }
 
+// ---- QR codes, unless the page leaves them out ----------------------------------
+{
+  const q = await p.evaluate(async () => {
+    const out = []
+    for (const opts of [{}, { qrCode: false }]) {
+      const el = document.createElement('div')
+      el.style.cssText = 'height:420px;width:900px;position:relative'
+      document.body.append(el)
+      const v = Plank.mount(el, {}, { remember: false, allowOpen: false, ...opts })
+      await v.openTable({ columns: [{ name: 'a', values: ['x', 'y'] }] }, { name: 't' })
+      Array.from(el.querySelectorAll('.pqv-toolbar .pqv-btn')).find((b) => b.textContent === 'Export').click()
+      const items = Array.from(el.querySelectorAll('.pqv-export-item'), (b) => b.dataset.format)
+      const root = el.querySelector('.pqv')
+      root.plank.grid.closePop()
+      root.plank.grid.scroller.focus()
+      root.plank.grid.scroller.dispatchEvent(new KeyboardEvent('keydown', { key: 'q', bubbles: true }))
+      out.push([items.includes('qr'), items.length, el.querySelectorAll('.pqv-qr').length])
+      v.destroy()
+      el.remove()
+    }
+    return out
+  })
+  check('QR codes are on unless qrCode is false', q, [[true, 6, 1], [false, 5, 0]])
+}
+
 // ---- default storage and the 0.14 shell still work ----------------------------
 const c = await p.evaluate(async () => {
   const el = document.getElementById('c')
