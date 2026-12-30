@@ -124,7 +124,8 @@ plank(my_data, formats = list(income = list(decimals = 2, big_mark = TRUE)))
 - **Per-column filters** under each header: min/max for numbers, from/to for
   dates (`2024`, `2024-03` or `2024-03-15` all work), a checklist for factors
   and low-cardinality text, a text box for other text, and TRUE/FALSE for
-  logicals.
+  logicals. The counts in a checklist follow every filter but the column's
+  own, so they say how many rows each value has, or would bring back.
 - **Filter switch.** A funnel appears next to the name of a filtered column.
   Click it to switch that filter off (its settings stay) and again to switch
   it back on.

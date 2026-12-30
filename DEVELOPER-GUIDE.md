@@ -252,7 +252,7 @@ the same function (`datasetFromColumns` in `load.js`).
 | `import.js` | Opening files in the browser: CSV/TSV parser and type guessing, `.xlsx` reader, parquet checks |
 | `crypto.js` | Unlocking password files with WebCrypto |
 | **Rows: filter, query, sort** | |
-| `filters.js` | Column filters, global search, sorting → `computeView` (pure functions) |
+| `filters.js` | Column filters, global search, sorting → `computeView`; counts beside a checklist's values, under every filter but the column's own → `facetCounts` (pure functions) |
 | `query.js` | The WHERE language: tokenizer, parser, evaluator |
 | `sql.js` | Writes all filters as one WHERE condition ("See Query") |
 | `textsort.js` | Fast natural-order ranks for sorting text |

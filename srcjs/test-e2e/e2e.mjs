@@ -178,6 +178,65 @@ await settle()
 check('state via regex finder', await count(), expected.search_regex_ala)
 await clear()
 
+// ---- counts beside a checklist's values follow the other filters ------------
+{
+  const popItems = () => page.locator('.pqv-pop-item').evaluateAll((els) => Object.fromEntries(els.map((e) => [
+    e.querySelector('.pqv-pop-name').textContent, +e.querySelector('.pqv-pop-count').textContent.replace(/,/g, '')])))
+  const list = async (name) => {
+    await hcell(name).locator('.pqv-levels').click()
+    const out = await popItems()
+    await page.keyboard.press('Escape')
+    return out
+  }
+  const same = (a, b) => JSON.stringify(Object.entries(a).filter(([, n]) => n).sort()) === JSON.stringify(Object.entries(b).filter(([, n]) => n).sort())
+  const popNote = page.locator('.pqv-pop-note')
+
+  check('checklist counts match R with no filters', same(await list('region'), expected.counts_region), true)
+  await hcell('region').locator('.pqv-levels').click()
+  check('no note about other filters while there are none', await popNote.isVisible(), false)
+  check('the .* button fits inside the list', await page.evaluate(() => {
+    const right = (s) => document.querySelector(s).getBoundingClientRect().right
+    return right('.pqv-pop-find .pqv-toggle') <= right('.pqv-pop') - 4
+  }), true)
+  await page.locator('.pqv-pop .pqv-link', { hasText: 'None' }).click()
+  await page.locator('.pqv-pop-item', { has: page.getByText('West', { exact: true }) }).locator('input').check()
+  await step()
+  check("ticking a value leaves its own list's counts alone", same(await popItems(), expected.counts_region), true)
+  await page.keyboard.press('Escape')
+  await settle()
+  check('state counts within West match R', same(await list('state'), expected.facet_state_west), true)
+  await hcell('state').locator('.pqv-levels').click()
+  check('the note says the other filters are on', await popNote.isVisible(), true)
+  check('the tooltip gives the count out of the whole column', await page.locator('.pqv-pop-item').first().getAttribute('title'),
+    `Alabama: ${expected.facet_state_west.Alabama.toLocaleString('en-US')} of ${(await page.evaluate(() => document.querySelector('.pqv').plank.ds.peek('state').counts[0])).toLocaleString('en-US')} rows`)
+  await page.keyboard.press('Escape')
+  await hcell('age').locator('.pqv-opt').click()
+  check('missing values are counted within West too', (await page.locator('.pqv-opts legend', { hasText: 'Missing values' }).textContent()).replace(/,(?=\d)/g, '').startsWith(`Missing values (${expected.facet_age_na_west}, `), true)
+  await page.keyboard.press('Escape')
+  // region is filtered to West; its own list still says what the others would add
+  await hcell('age').locator('input').nth(1).fill('30')
+  await settle()
+  check("a column's own ticks do not zero the rest of its list", same(await list('region'), expected.facet_region_west_young), true)
+  // a query typed while the list is open recounts it
+  await hcell('region').locator('.pqv-levels').click()
+  await page.evaluate(() => { const p = document.querySelector('.pqv').plank; document.querySelector('.pqv-query-input').value = "region = 'South'"; return p.runQuery() })
+  await step()
+  const south = await popItems()
+  check('an open list recounts when the filters change', south.South > 0 && south.West === 0 && south.Midwest === 0, true)
+  check('values with no rows left stay in the list, dimmed', await page.locator('.pqv-pop-item.pqv-pop-none').count(), 3)
+  await page.keyboard.press('Escape')
+  await clear()
+  // OR filters: another column's list follows the group
+  await option('age', 'or')
+  await option('income', 'or')
+  await hcell('age').locator('input').nth(0).fill('61')
+  await hcell('income').locator('input').nth(0).fill('100000')
+  await settle()
+  check('state counts under two OR filters match R', same(await list('state'), expected.facet_state_or), true)
+  console.log('   facet ms:', await page.evaluate(() => +document.querySelector('.pqv').plank.timings.lastFacet.toFixed(2)))
+  await clear()
+}
+
 // text column: regex, case-sensitive regex, exact and invert
 await option('comment', 'regex')
 await hcell('comment').locator('input.pqv-input').fill('^needs|voicemail')

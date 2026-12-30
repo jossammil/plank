@@ -1,3 +1,12 @@
+# plank 0.16.1
+
+* The counts beside the values in a column's checklist now follow your other
+  filters, the search and the WHERE query. The column's own ticks are left
+  out, so a value you have not ticked still shows how many rows it would
+  bring back. Values with no rows left stay in the list, dimmed. The number
+  of missing values in a column's filter options works the same way.
+* The `.*` button beside "Find value" in a checklist is no longer cut off.
+
 # plank 0.16.0
 
 ## For pages that embed Plank
