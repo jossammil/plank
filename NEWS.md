@@ -1,3 +1,17 @@
+# plank 0.21.0
+
+* **Views keep the formulas they need.** A saved view brings back its
+  calculated columns, even ones deleted since. If a column of the same name has
+  another formula by then, the view's replaces it and says so; undo brings the
+  other back.
+* **From R:** `plank_view(calculated = c(income_k = "income / 1000"))` adds
+  calculated columns to a view. Its other arguments can use them. The browser
+  works them out, so the data in R does not change.
+* **Copy as R code** writes the formulas too, with the filters and sorting that
+  use them. It still leaves out marks, and columns worked out from marks, with
+  a comment saying so.
+* Longer messages in the header stay long enough to read.
+
 # plank 0.20.0
 
 * **Formulas can use calculated columns and marks,** not only the file's own

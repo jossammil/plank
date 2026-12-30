@@ -114,6 +114,25 @@ export function dependents(names, uses) {
 }
 
 /**
+ * The formulas behind some columns: of the calculated ones among them, and of those they use in turn.
+ * @param {string[]} names
+ * @param {{ name: string, text: string }[]} formulas every formula there is
+ * @param {string[]} all the columns there are
+ */
+export function formulasBehind(names, formulas, all) {
+  const byName = new Map(formulas.map((f) => [f.name, f]))
+  const hit = new Set()
+  const next = names.slice()
+  while (next.length) {
+    const f = byName.get(next.pop())
+    if (!f || hit.has(f.name)) continue
+    hit.add(f.name)
+    next.push(...formulaUses(f.text, all))
+  }
+  return formulas.filter((f) => hit.has(f.name)).map(({ name, text }) => ({ name, text }))
+}
+
+/**
  * Says why a column cannot use these others, when one of them is worked out from it.
  * @param {string} name the column the formula is for
  * @param {string[]} needs the columns its formula uses

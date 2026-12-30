@@ -235,11 +235,14 @@ plank(my_data, formats = list(income = list(decimals = 2, big_mark = TRUE)))
   search, WHERE query, sort, Counts settings and summary row under a name, and
   switches back to any saved view. The button names the view in use, if any.
   - Views are kept in the reader's browser, for this data.
+  - A view keeps the formulas of its calculated columns, and brings the columns
+    back if they have been deleted.
   - Views passed from R with `views = list("Name" = plank_view(...))` are
-    listed under "In this report" for every reader.
+    listed under "In this report" for every reader. A view can add calculated
+    columns: `plank_view(calculated = c(income_k = "income / 1000"))`.
   - **Copy as R code** writes the `plank_view()` call for the current state,
-    with the column filters and search written as `where`, ready to paste
-    into the `views` argument.
+    with the column filters and search written as `where` and the formulas as
+    `calculated`, ready to paste into the `views` argument. Marks are left out.
   - Switching views is an undoable step. Views don't include marker columns.
 - **Marker columns.** **Mark** creates a new column (say `review`) and sets
   a value (`1` unless you type another) on every filtered row; clicking a

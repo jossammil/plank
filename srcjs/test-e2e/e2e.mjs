@@ -1308,10 +1308,11 @@ check('counts button released', await countsBtn.getAttribute('aria-pressed'), 'f
   await page.locator('.pqv-pop-item', { hasText: 'Younger' }).click()
   await settle()
   check('filtering by it', await count(), expected.calc_group.Older)
-  check('R code leaves these columns out, and says so', await plank((pl) => {
-    const code = pl.views.rCode()
-    return [code.includes('# Left out, because only this browser has them: ratio, row_mean, row_max, days, log_income, age_group'), code.includes('# Left out with them: the filter on age_group'), /columns = .*(ratio|age_group)/.test(code)].join()
-  }), 'true,true,false')
+  check('R code writes the formulas, and the filter on one of them', (await plank((pl) => pl.views.rCode())).split('\n').slice(-3).join('\n'), [
+    `  calculated = c(ratio = "income / age", row_mean = "MEAN(measure_01, measure_02, measure_03)", row_max = "MAX(measure_01, measure_02, measure_03)", days = "visit_date - '2022-01-01'", log_income = "LOG(income)", age_group = "IF(age >= 65, 'Older', 'Younger')"),`,
+    `  where = "age_group = 'Older'"`,
+    ')',
+  ].join('\n'))
   await page.keyboard.press('Escape')
   await clear()
   await page.keyboard.press('k')
@@ -1451,6 +1452,10 @@ check('counts button released', await countsBtn.getAttribute('aria-pressed'), 'f
   await page.keyboard.press('Escape')
   await settle()
   check('filtered by a column worked out from marks', await count(), west)
+  check('R code leaves out marks and what needs them, and says so', await plank((pl) => {
+    const code = pl.views.rCode()
+    return code.split('\n').filter((l) => l.startsWith('#')).concat(/weight|kind/.test(code.slice(code.indexOf('plank_view('))), /four = "double \+ ratio \* 2"/.test(code)).join('; ')
+  }), '# Left out, because only this browser has them: weight; # Left out, because they are worked out from marks: weighted, kind; # Left out with them: the filter on kind; false; true')
   await query("region = 'West' AND state = 'Alabama'")
   const some = await count()
   await mark('weight', '5')
@@ -1534,7 +1539,7 @@ const applyView = async (name) => {
   await step()
 }
 await openViews()
-check('views from R are listed', (await vpanel.locator('.pqv-view-name').allInnerTexts()).join('|'), 'Older West|Region by enrolment')
+check('views from R are listed', (await vpanel.locator('.pqv-view-name').allInnerTexts()).join('|'), 'Older West|Region by enrolment|Income for age')
 await applyView('Older West')
 check('R view: rows', await count(), expected.view_older_west)
 check('R view: columns', (await headNames()).join('|'), 'record_id|state|region|age|income|enrolled')
@@ -1550,7 +1555,7 @@ await openViews()
 await vpanel.locator('input[aria-label="View name"]').fill('Seventy')
 await vpanel.locator('.pqv-btn', { hasText: 'Save' }).click()
 check('view saved', await vpanel.locator('.pqv-mark-msg').innerText(), "Saved 'Seventy'.")
-check('saved view listed', (await vpanel.locator('.pqv-view-name').allInnerTexts()).join('|'), 'Older West|Region by enrolment|Seventy')
+check('saved view listed', (await vpanel.locator('.pqv-view-name').allInnerTexts()).join('|'), 'Older West|Region by enrolment|Income for age|Seventy')
 check('saved view is current', await vpanel.locator('.pqv-view-on .pqv-view-name').innerText(), 'Seventy')
 const rCode = await page.evaluate(() => document.querySelector('.pqv').plank.views.rCode())
 check('R code for the view', rCode, [
@@ -1601,13 +1606,65 @@ const myView = vpanel.locator('.pqv-view').filter({ has: page.locator('.pqv-view
 await myView.locator('.pqv-link', { hasText: 'Rename' }).click()
 await vpanel.locator('input[aria-label="New name for Seventy"]').fill('Over seventy')
 await vpanel.locator('input[aria-label="New name for Seventy"]').press('Enter')
-check('view renamed', (await vpanel.locator('.pqv-view-name').allInnerTexts()).join('|'), 'Older West|Region by enrolment|Over seventy')
+check('view renamed', (await vpanel.locator('.pqv-view-name').allInnerTexts()).join('|'), 'Older West|Region by enrolment|Income for age|Over seventy')
 const renamed = vpanel.locator('.pqv-view').filter({ has: page.locator('.pqv-view-name', { hasText: /^Over seventy$/ }) })
 await renamed.locator('.pqv-link', { hasText: 'Delete' }).click()
 await renamed.locator('.pqv-link.pqv-danger', { hasText: 'Delete' }).click()
-check('view deleted', (await vpanel.locator('.pqv-view-name').allInnerTexts()).join('|'), 'Older West|Region by enrolment')
+check('view deleted', (await vpanel.locator('.pqv-view-name').allInnerTexts()).join('|'), 'Older West|Region by enrolment|Income for age')
 await page.keyboard.press('Escape')
 if (await cpanel.isVisible()) await cpanel.locator('.pqv-btn[aria-label="Close the Counts panel"]').click()
+
+// a view that brings a calculated column
+{
+  const formulas = () => page.evaluate(() => document.querySelector('.pqv').plank.calculated().map((c) => `${c.name} = ${c.text}`).join('; '))
+  const perYear = page.locator('.pqv-pitem[data-name="per_year"]')
+  check('its column is not there until the view is used', await perYear.count(), 0)
+  await applyView('Income for age')
+  check('the view brings its calculated column', [(await headNames()).join('|'), await formulas()].join('; '), 'record_id|state|age|income|per_year; per_year = income / age')
+  check('its rows and their order match R', [await count(), (await firstRow())[1]].join(), [expected.view_per_year, expected.view_per_year_first].join())
+  check('and it is the current view', await viewsBtn.innerText(), 'View: Income for age')
+  check('R code writes the formula', await page.evaluate(() => document.querySelector('.pqv').plank.views.rCode()), [
+    '"Income for age" = plank_view(',
+    '  columns = c("record_id", "state", "age", "income", "per_year"),',
+    '  calculated = c(per_year = "income / age"),',
+    '  where = "(per_year > 1000)",',
+    '  sort = "-per_year"',
+    ')',
+  ].join('\n'))
+  // the reader changes the formula, then opens the view again
+  if (!(await perYear.locator('.pqv-calc-acts').isVisible())) await perYear.locator('.pqv-pmain').click()
+  await settle()
+  await perYear.locator('.pqv-calc-acts button', { hasText: 'Edit formula' }).click()
+  await page.locator('.pqv-calcpanel').getByLabel('Formula', { exact: true }).fill('income / age / 12')
+  await page.waitForTimeout(350 * slow)
+  await page.locator('.pqv-calcpanel .pqv-primary').click()
+  await step()
+  check('another formula leaves the view', await viewsBtn.innerText(), 'Views')
+  await openViews()
+  await vpanel.locator('input[aria-label="View name"]').fill('By month')
+  await vpanel.locator('.pqv-btn', { hasText: 'Save' }).click()
+  await applyView('Income for age')
+  check('opening it again puts its formula back, and says so', [await formulas(), await count(), await page.locator('.pqv-selinfo').innerText()].join('; '),
+    `per_year = income / age; ${expected.view_per_year}; 'per_year' now has the formula of this view. Undo brings yours back.`)
+  await undoBtn.click()
+  await step()
+  check('undo brings the reader\'s back', await formulas(), 'per_year = income / age / 12')
+  // a saved view brings back a column that was deleted
+  await query('')
+  if (!(await perYear.locator('.pqv-calc-acts').isVisible())) await perYear.locator('.pqv-pmain').click()
+  await settle()
+  await perYear.locator('.pqv-calc-acts button', { hasText: 'Delete' }).click()
+  await step()
+  check('deleted', await perYear.count(), 0)
+  await applyView('By month')
+  check('a saved view brings its column back', [await formulas(), (await headNames()).at(-1), await viewsBtn.innerText()].join('; '), 'per_year = income / age / 12; per_year; View: By month')
+  await query('')
+  if (!(await perYear.locator('.pqv-calc-acts').isVisible())) await perYear.locator('.pqv-pmain').click()
+  await settle()
+  await perYear.locator('.pqv-calc-acts button', { hasText: 'Delete' }).click()
+  await step()
+  await deleteView('By month')
+}
 await applyView('Older West')
 await page.locator('.pqv-query-input').fill('')
 await page.locator('.pqv-query-input').press('Enter')

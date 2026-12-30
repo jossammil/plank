@@ -19,7 +19,7 @@ import {
   makeMarker, setMarks, usedValues, serializeMarkers, deserializeMarkers, fingerprint,
 } from './markers.js'
 import {
-  readFormula, buildCalculated, brokenCalculated, formulaLabel, formulaName, formulaUses, dependents, circleProblem, renameInFormula,
+  readFormula, buildCalculated, brokenCalculated, formulaLabel, formulaName, formulaUses, dependents, circleProblem, renameInFormula, formulasBehind,
   serializeFormulas, deserializeFormulas,
 } from './calc.js'
 import { CountsPanel } from './counts.js'
@@ -1651,6 +1651,29 @@ function mountInstance(el, x, ctx = {}) {
       h('code', { text: formulaLabel(calcs.get(name).text) }),
       h('button', { class: 'pqv-link', type: 'button', text: 'Edit formula', onclick: () => openCalcPanel(name) }),
       deleteCalc(name, 'Delete'))
+    /**
+     * Adds the formulas a view brings; its own replace others of the same name.
+     * Their values are worked out when the view reads its columns.
+     * @returns {string[]} the columns that had another formula
+     */
+    const takeFormulas = (formulas) => {
+      const news = formulas.filter((f) => !ds.has(f.name) && !markers.has(f.name) && calcs.get(f.name)?.text !== f.text)
+      if (!news.length) return []
+      const names = news.map((f) => f.name)
+      const replaced = names.filter((name) => calcs.has(name))
+      for (const f of news) {
+        const c = calcs.get(f.name)
+        if (c) {
+          c.text = f.text
+          picker.setLabel(f.name, formulaLabel(f.text))
+          grid.widths.delete(f.name)
+        } else addCalcs([{ ...f, tag: '' }])
+      }
+      for (const name of new Set(names.concat(needing(names)))) Object.assign(calcs.get(name), { col: null, work: null })
+      counts.refreshFields()
+      saveCalcsSoon()
+      return replaced
+    }
     const removeCalc = async (name) => {
       grid.closePop()
       await deleteAdded(name)
@@ -2377,8 +2400,17 @@ function mountInstance(el, x, ctx = {}) {
     const defaultColumns = (x.columns == null
       ? ds.fields.slice(0, DEFAULT_VISIBLE).map((f) => f.name)
       : [].concat(x.columns)).filter(hasCol)
+    // The formulas a view needs, from those it brings and those there are.
+    const viewFormulas = (v, columns, formulas) => {
+      const all = fieldNames().concat(formulas.map((f) => f.name))
+      const also = v.counts ? v.counts.by.concat(v.counts.value || []) : []
+      return formulasBehind(columns.concat(formulaUses(v.where, all), also), formulas, all)
+    }
     const resolveView = (v) => {
-      const shown = (v.columns || defaultColumns).filter(hasCol)
+      const own = (v.calculated || []).filter((f) => !ds.has(f.name) && !markers.has(f.name))
+      const brings = new Set(own.map((f) => f.name))
+      const formulas = own.concat(calcDefs().filter((f) => !brings.has(f.name)))
+      const shown = (v.columns || defaultColumns.concat(Array.from(brings))).filter((name) => hasCol(name) || brings.has(name))
       // Pinned columns lead the table, as the table will show them.
       const pins = new Set(v.pinned)
       const pinned = shown.filter((c) => pins.has(c))
@@ -2386,6 +2418,8 @@ function mountInstance(el, x, ctx = {}) {
       return {
         ...v,
         columns,
+        calculated: own.concat(viewFormulas(v, columns, formulas).filter((f) => !brings.has(f.name))),
+        needs: viewFormulas({ where: v.where }, columns, formulas),
         pinned,
         filters: v.filters.filter(([name]) => columns.includes(name)),
         sort: v.sort.filter((s) => columns.includes(s.name)),
@@ -2440,6 +2474,7 @@ function mountInstance(el, x, ctx = {}) {
     }
     const currentView = (name = '') => makeView(name, {
       columns: picker.selected(),
+      calculated: viewFormulas({ where: queryInput.value, counts: counts.config() }, picker.selected(), calcDefs()),
       specs: Array.from(state.specs),
       colOf: peekCol,
       search: state.search,
@@ -2463,8 +2498,10 @@ function mountInstance(el, x, ctx = {}) {
     }).sort()) : null)
     updateViewLabel = () => {
       const cur = currentView()
-      const sig = viewSignature(cur)
-      const match = authorViews.concat(savedViews).find((v) => viewSignature(resolveView(v)) === sig &&
+      // Like the panel itself, a formula only the Counts panel uses does not decide.
+      const signature = (v) => viewSignature({ ...v, calculated: v.needs })
+      const sig = signature({ ...cur, needs: viewFormulas({ where: cur.where }, cur.columns, calcDefs()) })
+      const match = authorViews.concat(savedViews).find((v) => signature(resolveView(v)) === sig &&
         (!v.counts || countsKey(v.counts) === countsKey(cur.counts)) &&
         (!v.summary || summaryKey(v.summary) === summaryKey(cur.summary)))
       activeView = match ? match.name : null
@@ -2479,6 +2516,7 @@ function mountInstance(el, x, ctx = {}) {
       history.busy = true
       try {
         grid.closePop()
+        const replaced = takeFormulas(v.calculated)
         // Columns are read first so filters can find their values.
         for (const name of v.columns) await decode(name)
         const specs = new Map()
@@ -2502,6 +2540,10 @@ function mountInstance(el, x, ctx = {}) {
           setCountsOpen(true)
         }
         if (v.summary) setSummary(true, { save: false })
+        for (const name of calcs.keys()) decode(name) // for its line in the list
+        if (replaced.length) {
+          flash(`${replaced.map((name) => `'${name}'`).join(', ')} now ${replaced.length > 1 ? 'have' : 'has'} the formula of this view. Undo brings yours back.`)
+        }
       } finally {
         recordSoon.cancel()
         history.busy = false
@@ -2527,13 +2569,20 @@ function mountInstance(el, x, ctx = {}) {
       apply: (name) => (viewNamed(name) ? applyView(viewNamed(name)) : Promise.reject(new Error(`No view called '${name}'`))),
       save: (name) => saveView(name),
       rCode: () => {
-        const added = new Set(addedNames())
-        const { view, left, filtered } = viewWithout(currentView(), added)
-        // R's data does not have the columns added here, so nothing may name them.
-        const used = state.queryMask !== null ? state.queryCols.filter((name) => added.has(name)) : []
-        const where = currentParts({ added, query: !used.length }).join(' AND ')
+        // Formulas go with the code. Marks cannot, so nothing may name them or
+        // a calculated column that needs them.
+        const marked = needing(Array.from(markers.keys()))
+        const broken = Array.from(calcs.values()).filter((c) => c.col?.error && !marked.includes(c.name)).map((c) => c.name)
+        const without = new Set(Array.from(markers.keys()).concat(marked, broken))
+        const { view, left, filtered } = viewWithout(currentView(), without)
+        const used = state.queryMask !== null ? state.queryCols.filter((name) => without.has(name)) : []
+        const where = currentParts({ added: without, query: !used.length }).join(' AND ')
+        view.calculated = viewFormulas({ ...view, where }, view.columns, view.calculated)
         const notes = []
-        if (left.length) notes.push(`Left out, because only this browser has them: ${left.join(', ')}`)
+        const leftOut = (why, names) => { if (names.length) notes.push(`Left out, because ${why}: ${names.join(', ')}`) }
+        leftOut('only this browser has them', left.filter((name) => markers.has(name)))
+        leftOut('they are worked out from marks', left.filter((name) => marked.includes(name)))
+        leftOut('their formulas do not work', left.filter((name) => broken.includes(name)))
         if (filtered.length) notes.push(`Left out with them: the filter on ${filtered.join(', ')}`)
         if (used.length) notes.push(`Left out: the WHERE query, which uses ${used.join(', ')}`)
         return viewToR(view, where, activeView || '', notes)
@@ -2664,7 +2713,7 @@ function mountInstance(el, x, ctx = {}) {
         msg,
         list,
         h('div', { class: 'pqv-pop-foot pqv-views-foot' }, rBtn,
-          h('span', { class: 'pqv-opt-note', text: 'A view keeps columns, filters, search, WHERE, sort, counts and the summary row. Marks and formulas are not part of views.' })))
+          h('span', { class: 'pqv-opt-note', text: 'A view keeps columns, filters, search, WHERE, sort, counts, the summary row and the formulas of calculated columns. Marks are not part of views.' })))
       grid.openPop(viewsBtn, pop, nameInput)
     }
     api.openViewsPanel = openViewsPanel
@@ -2727,7 +2776,7 @@ function mountInstance(el, x, ctx = {}) {
         flashTimer = 0
         selInfo.classList.remove('pqv-bad-text')
         showSelInfo(grid.range())
-      }, 2000)
+      }, Math.max(2000, text.length * 55)) // longer messages take longer to read
     }
     api.flash = flash
     const copyRange = (r, withHeader) => {

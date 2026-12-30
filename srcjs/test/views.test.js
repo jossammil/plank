@@ -121,6 +121,22 @@ test('R code for a view', () => {
   assert.equal(bare, 'plank_view(\n  columns = character(0)\n)')
 })
 
+test('a view brings the formulas of its calculated columns', () => {
+  const formulas = [{ name: 'per year', text: 'income / age', tag: 'dbl' }, { name: 'older', text: "age >= 65 AND note != \"x\"" }]
+  const v = makeView('c', state({ calculated: formulas }))
+  assert.deepEqual(v.calculated, formulas.map(({ name, text }) => ({ name, text })))
+  assert.deepEqual(parseSaved(serializeSaved([v]))[0].calculated, v.calculated)
+  assert.notEqual(viewSignature(v), viewSignature(makeView('c', state())), 'another formula is another view')
+  assert.equal(viewSignature(v), viewSignature({ ...v, calculated: v.calculated.slice().reverse() }))
+  const old = { ...v }
+  delete old.calculated
+  assert.equal(viewSignature(old), viewSignature(makeView('c', state())), 'views saved before there were any')
+  assert.match(viewToR(v, ''), /\n {2}columns = c\("age", "region"\),\n {2}calculated = c\("per year" = "income \/ age", older = "age >= 65 AND note != \\"x\\""\),\n/)
+  assert.deepEqual(viewWithout(v, new Set(['older'])).view.calculated, [{ name: 'per year', text: 'income / age' }])
+  assert.deepEqual(normalizeView({ name: 'x' }).calculated, [])
+  assert.deepEqual(normalizeView({ name: 'x', calculated: [{ name: 'a', text: 'b' }, { name: 'a', text: 'c' }, { name: 'z', text: ' ' }, null, 'q', { text: 'b' }] }).calculated, [{ name: 'a', text: 'b' }])
+})
+
 test('a view keeps the summary row when it is on', () => {
   const on = makeView('s', state({ summary: { age: 'median', gone: 'mean', region: 'average' } }))
   assert.deepEqual(on.summary, { age: 'median' })

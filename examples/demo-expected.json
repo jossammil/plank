@@ -440,6 +440,8 @@
   "updated_dst_hour": 7,
   "visit_months": 37,
   "view_older_west": 9513,
+  "view_per_year": 41704,
+  "view_per_year_first": "R035238",
   "view_older_west_first": "R048742",
   "locked_rows": 2000,
   "locked_west": 523

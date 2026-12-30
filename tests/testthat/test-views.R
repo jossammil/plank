@@ -28,7 +28,7 @@ test_that("sort and counts are checked against the data", {
 test_that("plank_view() checks its arguments and prints", {
   v <- plank_view(columns = c("mpg", "cyl"), where = "mpg > 25", sort = "-mpg", counts = "cyl")
   expect_s3_class(v, "plank_view")
-  expect_output(print(v), "where    mpg > 25")
+  expect_output(print(v), "where      mpg > 25")
   expect_output(print(plank_view()), "starting columns")
   expect_error(plank_view(columns = 1), "character vector")
   expect_error(plank_view(where = c("a", "b")), "single string")
@@ -68,6 +68,33 @@ test_that("bad views fail with a clear message", {
   expect_silent(plank(mtcars, columns = c("carb", "mpg"), views = list(a = plank_view(sort = "carb"))))
 })
 
+test_that("a view can bring calculated columns", {
+  w <- plank(mtcars, columns = c("mpg", "hp"), views = list(
+    Power = plank_view(columns = c("mpg", "per ton"), calculated = c("per ton" = "hp / wt", big = "\"per ton\" > 50"),
+                       sort = "-per ton", pin = "per ton", counts = "big", summary = c("per ton" = "median")),
+    Short = plank_view(calculated = c(k = "hp / 1000"), sort = "k")
+  ))
+  v <- w$x$views
+  expect_identical(v[[1]]$calculated, list(list(name = "per ton", text = "hp / wt"), list(name = "big", text = "\"per ton\" > 50")))
+  expect_identical(v[[1]]$sort, list(list(name = "per ton", dir = "desc")))
+  expect_identical(v[[1]]$counts, list("big"))
+  expect_identical(v[[2]], list(name = "Short", calculated = list(list(name = "k", text = "hp / 1000")), sort = list(list(name = "k", dir = "asc"))))
+  expect_match(htmlwidgets:::toJSON(w$x), '"calculated":[{"name":"k","text":"hp / 1000"}]', fixed = TRUE)
+  expect_null(plank(mtcars, views = list(a = plank_view()))$x$views[[1]]$calculated)
+  expect_identical(plank_view(calculated = list(k = "hp / 1000"))$calculated, list(k = "hp / 1000"))
+  expect_output(print(plank_view(calculated = c(k = "hp / 1000"))), "calculated k = hp / 1000")
+
+  expect_error(plank_view(calculated = "hp / 1000"), "named vector of formulas")
+  expect_error(plank_view(calculated = c(k = "")), "named vector of formulas")
+  expect_error(plank_view(calculated = c(k = NA_character_)), "named vector of formulas")
+  expect_error(plank_view(calculated = c(k = 1)), "named vector of formulas")
+  expect_error(plank_view(calculated = c(k = "hp", K = "wt")), "names 'K' twice")
+  expect_error(plank(mtcars, views = list(a = plank_view(calculated = c(HP = "wt")))), "view 'a' cannot be called 'HP'")
+  # a column one view brings is not there for another
+  expect_error(plank(mtcars, views = list(a = plank_view(calculated = c(k = "hp")), b = plank_view(columns = "k"))),
+               "Unknown column in view 'b' `columns`: 'k'")
+})
+
 test_that("column names come from parquet files too", {
   path <- tempfile(fileext = ".parquet")
   on.exit(unlink(path))
@@ -86,7 +113,7 @@ test_that("pinned columns reach the browser and are checked", {
   v <- plank(mtcars, views = list(a = plank_view(columns = c("hp", "wt"), pin = "wt")))$x$views
   expect_identical(v[[1]]$pinned, list("wt"))
   expect_error(plank(mtcars, views = list(a = plank_view(columns = "hp", pin = "wt"))), "view 'a' `pin` must be shown")
-  expect_output(print(plank_view(pin = "x")), "pin      x")
+  expect_output(print(plank_view(pin = "x")), "pin        x")
 })
 
 test_that("number formats reach the browser and are checked", {
@@ -139,7 +166,7 @@ test_that("the summary row reaches the browser and is checked", {
   expect_identical(v[[2]], list(name = "b", summary = list(mpg = "max")))
   expect_identical(v[[3]], list(name = "c"))
   expect_error(plank(mtcars, views = list(a = plank_view(summary = c(zz = "max")))), "view 'a' `summary`")
-  expect_output(print(plank_view(summary = c(mpg = "max"))), "summary  mpg = max")
+  expect_output(print(plank_view(summary = c(mpg = "max"))), "summary    mpg = max")
   expect_output(print(plank_view(summary = TRUE)), "the usual figures")
   expect_output(print(plank_view(summary = FALSE)), "starting columns")
 })
