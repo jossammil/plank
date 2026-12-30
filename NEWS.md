@@ -1,3 +1,25 @@
+# plank 0.18.0
+
+* **Cross-table.** The new **Cross-table** button in the Counts panel opens a
+  tab with one column's values down the side, another's across the top, and
+  totals on both. Cells show the number of rows, a share of the row, the
+  column or all rows, or the mean, median, sum, minimum or maximum of a number
+  column. It is also in the command palette.
+* It follows the filters of the tab it came from. Click any figure or total to
+  see its rows there; **Undo filter** in the cross-table takes that back.
+* Totals come from the rows themselves, so a total mean is the mean of every
+  row, not of the means above it. They can be switched off.
+* Click a heading to sort by it. **Copy** and **CSV** give the whole table, and
+  **Open as table** makes it an ordinary tab to filter or export.
+* Undo and redo keys now act on the open tab only. With several tabs open they
+  could also change the others.
+* For pages that embed Plank: `crossTable: false` in `Plank.mount()`'s options
+  leaves cross-tables out. Unless given, it follows `allowOpen`. Each of
+  `tabs`, and what `onChange()` reports, now has a `kind`: `'table'` or
+  `'crossTable'`. While a cross-table is open, `getColumns()` and `getRows()`
+  give its figures and `getView()` is `null`, because its rows are not rows of
+  the data. `Plank.apiVersion` stays 1.
+
 # plank 0.17.0
 
 * **Summary row.** The new **Summary** button (or the `S` key) shows a row at

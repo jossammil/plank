@@ -169,6 +169,73 @@ check('the function onChange returns stops it', await p.evaluate(async (table) =
   return same
 }, TABLE), true)
 
+// ---- cross-tables in an embedded viewer ------------------------------------------
+{
+  const e = await p.evaluate(async () => {
+    const box = () => {
+      const el = document.createElement('div')
+      el.className = 'box'
+      document.body.append(el)
+      return el
+    }
+    const table = { columns: [{ name: 'team', values: ['a', 'a', 'b', 'b', 'b'] }, { name: 'won', values: [true, false, true, true, null] }, { name: 'points', values: [1, 2, 3, 4, null] }] }
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+    const crossBtn = (el) => Array.from(el.querySelectorAll('.pqv-counts-tools button')).filter((b) => b.textContent === 'Cross-table').length
+    const out = {}
+    // no more tabs wanted: no cross-tables, unless asked for
+    out.buttons = []
+    for (const opts of [{ allowOpen: false }, { allowOpen: false, crossTable: true }, {}, { crossTable: false }]) {
+      const el = box()
+      const v = Plank.mount(el, {}, { remember: false, ...opts })
+      await v.openTable(table, { name: 't' })
+      out.buttons.push(crossBtn(el))
+      v.destroy()
+      el.remove()
+    }
+    const el = box()
+    const v = Plank.mount(el, { theme: 'dark', minimal: true }, { remember: false, allowOpen: false, crossTable: true })
+    const shown = []
+    v.onChange((s) => shown.push(s))
+    await v.openTable(table, { name: 'games' })
+    await v.openTable(table, { name: 'other' })
+    v.activate(0)
+    await wait(200)
+    Array.from(el.querySelectorAll('.pqv-counts-tools button')).find((b) => b.textContent === 'Cross-table').click()
+    await wait(250)
+    out.tabs = v.tabs
+    out.active = v.active
+    out.view = v.getView()
+    out.columns = v.getColumns().map((c) => [c.name, c.type])
+    out.rows = v.getRows()
+    out.heard = shown.at(-1)
+    out.theme = v.viewer.tabStrip.closest('.pqv').dataset.theme
+    out.toolbar = el.querySelector('.pqv-cross .pqv-toolbar').offsetHeight > 0
+    // a filter set on the data tab by the page, while the cross-table is open
+    await el.querySelector('.pqv').plank.addWhere("team = 'b'")
+    await wait(250)
+    out.followed = v.getRows().rows
+    v.setTheme('starship')
+    out.themes = Array.from(el.querySelectorAll('.pqv'), (r) => r.dataset.theme)
+    // closing the data takes its cross-table with it, and leaves the other tab open
+    v.closeTab(0)
+    await wait(200)
+    out.left = [v.tabs.map((t) => t.name), v.active, v.getRows().total]
+    v.destroy()
+    el.remove()
+    return out
+  })
+  check('crossTable follows allowOpen unless given', e.buttons, [0, 1, 1, 0])
+  check('a cross-table is a tab of its own kind', [e.tabs, e.active], [[{ name: 'games', closable: true, kind: 'table' }, { name: 'other', closable: true, kind: 'table' }, { name: 'team × won', closable: true, kind: 'crossTable' }], 2])
+  check('getView is null there: its rows are not rows of the data', e.view, null)
+  check('getColumns and getRows give the figures', [e.columns, e.rows.rows, e.rows.total],
+    [[['team', 'text'], ['FALSE', 'integer'], ['TRUE', 'integer'], ['NA', 'integer'], ['Total', 'integer']], [['a', 1, 1, 0, 2], ['b', 0, 2, 1, 3], ['Total', 1, 3, 1, 5]], 3])
+  check('onChange hears it', e.heard, { tab: 2, name: 'team × won', kind: 'crossTable', columns: ['team', 'FALSE', 'TRUE', 'NA', 'Total'], rows: 3, total: 3 })
+  check('it takes the theme, and keeps its controls in the minimal view', [e.theme, e.toolbar], ['dark', true])
+  check('it follows a filter set while it is open', e.followed, [['b', 2, 1, 3], ['Total', 2, 1, 3]])
+  check('setTheme reaches it', e.themes, ['starship', 'starship', 'starship'])
+  check('closing the data closes its cross-table, not the other tab', e.left, [['other'], 0, 5])
+}
+
 // ---- default storage and the 0.14 shell still work ----------------------------
 const c = await p.evaluate(async () => {
   const el = document.getElementById('c')

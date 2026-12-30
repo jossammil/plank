@@ -18,6 +18,8 @@ import {
   makeMarker, setMarks, usedValues, serializeMarkers, deserializeMarkers, fingerprint,
 } from './markers.js'
 import { CountsPanel } from './counts.js'
+import { defaultBin } from './summary.js'
+import { mountCrossTable } from './crosstab.js'
 import { FIGURES, figureChoices, figureFor, figureLabel, figureShort, columnFigure, formatFigure } from './figures.js'
 import { RowDetail } from './detail.js'
 import {
@@ -144,9 +146,9 @@ const prefsOf = (store) => ({
  * One viewer: a dataset with its toolbar, column list and table.
  * @param {HTMLElement} el the viewer's root element
  * @param {object} x payload from R: { data, meta, columns, digits, title, theme, font, where, top_offset }
- * @param {object} [ctx] from the shell: { standalone, widgetId(), source, openFile, onShown() }. `source`
- *   is a file opened in the browser: { ds, size, name, fp }. `onShown` runs when the rows or columns
- *   shown change.
+ * @param {object} [ctx] from the shell: { standalone, widgetId(), source, openFile, onShown(),
+ *   openCross(config), onRename(from, to) }. `source` is a file opened in the browser: { ds, size, name, fp }.
+ *   `onShown` runs when the rows or columns shown change, `onRename` when a marker column is renamed.
  */
 function mountInstance(el, x, ctx = {}) {
   const t0 = performance.now()
@@ -1239,6 +1241,7 @@ function mountInstance(el, x, ctx = {}) {
       },
       onDrill: (cond) => addWhere(cond),
       copyText: (text) => copyText(text),
+      onCrossTable: ctx.openCross ? () => openCross() : null,
       download: (blob) => download(blob, 'csv', fileBase + '_counts'),
       getFormat: (name) => state.formats.get(name) || null,
       onClose: () => setCountsOpen(false),
@@ -1256,6 +1259,34 @@ function mountInstance(el, x, ctx = {}) {
       grid.schedule()
     }
     countsBtn.addEventListener('click', () => setCountsOpen(!counts.open))
+
+    // ---- cross-tables, in tabs of their own (crosstab.js) -------------------
+    // What a cross-table reads from this tab.
+    Object.assign(api, {
+      fields: fieldList,
+      getCol: (name) => decode(name),
+      formatOf: (name) => state.formats.get(name) || null,
+      copyText: (text) => copyText(text),
+      download: (blob, name) => download(blob, 'csv', `${fileBase}_${name}`),
+    })
+    // Starts from the Counts panel's columns; the one left out is the first
+    // other column in the table with few values.
+    const openCross = () => {
+      const c = counts.config() || {}
+      const by = c.by || []
+      const rows = by[0] || counts.opts.defaultBy()
+      const few = state.cols.find((col) => col.name !== rows && !col.error &&
+        (col.type === 'boolean' || (col.type === 'category' && col.levels.length <= 20)))
+      // Groupings chosen there come along; the usual ones are the cross-table's own.
+      const bins = (c.bins || []).map((bin, k) => {
+        const col = peekCol(by[k])
+        return bin && col && bin !== defaultBin(col) ? bin : null
+      })
+      ctx.openCross({
+        rows, cols: by[1] || (few ? few.name : null), bins,
+        show: c.value ? c.stat : 'count', value: c.value || null,
+      })
+    }
 
     // ---- row details ------------------------------------------------------
     detail = new RowDetail(detailHost, {
@@ -1407,6 +1438,7 @@ function mountInstance(el, x, ctx = {}) {
       }
       picker.renameField(from, to)
       counts.renameField(from, to)
+      if (ctx.onRename) ctx.onRename(from, to)
       grid.widths.delete(from)
       await setSelected(picker.selected())
       saveMarksSoon()
@@ -1938,6 +1970,7 @@ function mountInstance(el, x, ctx = {}) {
     undoBtn.addEventListener('click', api.undo)
     redoBtn.addEventListener('click', api.redo)
     const onUndoKey = (e) => {
+      if (el.hidden) return // another tab is open
       if (!(e.metaKey || e.ctrlKey) || e.altKey) return
       const k = e.key.toLowerCase()
       if (k !== 'z' && k !== 'y') return
@@ -2415,6 +2448,7 @@ function mountInstance(el, x, ctx = {}) {
       add(prefs.full ? 'Hide See Query' : 'See Query: every filter as one query', () => fullBtn.click())
       add('Find a column in the column list', () => doShortcut('columns'), 'C')
       add(counts.open ? 'Close the Counts panel' : 'Counts panel', () => doShortcut('counts'), 'K')
+      if (ctx.openCross) add('Cross-table: two columns, with totals', () => openCross())
       add(prefs.summary ? 'Hide the summary row' : 'Summary row: a figure for each column', () => doShortcut('summary'), 'S')
       add('Mark the filtered rows…', () => markBtn.click())
       add('Views…', () => doShortcut('views'), 'V')
@@ -2611,6 +2645,12 @@ function isStandalone(el) {
     !/[?&]viewer_pane=1/.test(window.location.search)
 }
 
+const crossIcon = () => {
+  const icon = h('span', { class: 'pqv-tabicon', 'aria-hidden': 'true' })
+  icon.innerHTML = '<svg viewBox="0 0 16 16" width="12" height="12" focusable="false" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M2 6.5h12M6.5 2.5v11"/></svg>'
+  return icon
+}
+
 const tabLabel = (name) => (name.length > 28 ? name.slice(0, 26) + '…' : name)
 
 // Display options a tab opened in the browser takes from the payload.
@@ -2627,7 +2667,7 @@ const TAB_OPTIONS = ['digits', 'theme', 'font', 'controls', 'minimal', 'summary'
  * choices replace; `opts` is for a page that embeds Plank.
  * @param {HTMLElement} el the htmlwidget element, or any element to fill
  * @param {object} [x] payload from R (or { title, theme, font, controls, minimal, summary, digits })
- * @param {object} [opts] { storagePrefix: 'plank.', remember: true, allowOpen: true }
+ * @param {object} [opts] { storagePrefix: 'plank.', remember: true, allowOpen: true, crossTable: allowOpen }
  * @returns {object} the viewer handle: { ready, openFiles, openTable, getView, getColumns, getRows,
  *   onChange, setTheme, setMinimal, tabs, active, activate, closeTab, clearSaved, destroy }
  */
@@ -2637,6 +2677,8 @@ export function mount(el, x, opts = {}) {
   opts = opts || {}
   const store = createStore({ prefix: opts.storagePrefix, remember: opts.remember })
   const allowOpen = opts.allowOpen !== false
+  // Cross-tables open in tabs, so a page that wants no more tabs gets none.
+  const allowCross = opts.crossTable === undefined ? allowOpen : !!opts.crossTable
   // setTheme()/setMinimal() from the embedding page, shared by every tab.
   const override = { look: {} }
   el.textContent = ''
@@ -2654,14 +2696,19 @@ export function mount(el, x, opts = {}) {
   let toastTimer = 0
 
   const currentRoot = () => (active >= 0 ? tabs[active].root : blank)
+  const kindOf = (tab) => (tab.source ? 'crossTable' : 'table')
 
   // What the open tab shows, for the embedding page: null until it is drawn.
+  // A cross-table gives its own figures as columns and rows.
   const shownState = () => {
-    const s = active >= 0 && tabs[active].api ? tabs[active].api.state : null
-    return s && s.computed ? s : null
+    const api = active >= 0 ? tabs[active].api : null
+    if (!api) return null
+    if (api.crossTable) return api.shown()
+    return api.state && api.state.computed ? api.state : null
   }
   const getView = () => {
-    const s = shownState()
+    // Row numbers of the data: a cross-table's rows are not rows of it.
+    const s = active >= 0 && tabs[active].source ? null : shownState()
     return s ? s.view.slice() : null
   }
   const getColumns = () => {
@@ -2676,7 +2723,7 @@ export function mount(el, x, opts = {}) {
   const shownSoon = debounce(() => {
     const s = shownState()
     const what = s && {
-      tab: active, name: tabs[active].name, columns: s.cols.map((c) => c.name),
+      tab: active, name: tabs[active].name, kind: kindOf(tabs[active]), columns: s.cols.map((c) => c.name),
       rows: s.view.length, total: tabs[active].api.ds ? tabs[active].api.ds.n : s.view.length,
     }
     // One listener's mistake must not keep the others from hearing.
@@ -2725,8 +2772,8 @@ export function mount(el, x, opts = {}) {
         const on = k === active
         const btn = h('button', {
           class: 'pqv-tab', type: 'button', role: 'tab', 'aria-selected': String(on), tabindex: on ? '0' : '-1',
-          title: u.name, text: tabLabel(u.name), onclick: () => activate(k),
-        })
+          title: u.title || u.name, onclick: () => activate(k),
+        }, u.source ? crossIcon() : null, tabLabel(u.name))
         btn.addEventListener('keydown', (e) => {
           const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
           if (!d) return
@@ -2761,12 +2808,15 @@ export function mount(el, x, opts = {}) {
     tabs.forEach((t, j) => { t.root.hidden = j !== k })
     const api = tabs[k].api
     if (api && api.refreshLook) api.refreshLook()
+    // The data may have been filtered since this cross-table was last in view.
+    if (api && api.crossTable) api.update()
     el.plank = api
     renderTabs()
     tellShown()
   }
 
-  const addTab = (name, data, source, closable) => {
+  // A tab's place, in view; what fills it sets its api.
+  const newTab = (name, closable, source = null) => {
     if (blank) {
       if (blankBadge) blankBadge.destroy()
       blankBadge = null
@@ -2775,11 +2825,19 @@ export function mount(el, x, opts = {}) {
     }
     const root = h('div')
     el.append(root)
-    const tab = { name, root, closable, api: null }
+    // `source` is the data tab a cross-table counts.
+    const tab = { name, root, closable, source, api: null }
     tabs.push(tab)
     // Shown before it is built, so it can measure itself.
     for (const t of tabs) t.root.hidden = t !== tab
     active = tabs.length - 1
+    return tab
+  }
+
+  const addTab = (name, data, source, closable) => {
+    const tab = newTab(name, closable)
+    const { root } = tab
+    const crossTabs = () => tabs.filter((t) => t.source === tab && t.api)
     tab.api = mountInstance(root, data, {
       standalone,
       widgetId: tabs.length === 1 ? () => el.id : () => '',
@@ -2788,6 +2846,54 @@ export function mount(el, x, opts = {}) {
       store,
       override,
       clearSaved: () => clearSaved(),
+      onShown: () => {
+        if (tabs[active] === tab) tellShown()
+        // Cross-tables out of sight count again when they are next opened.
+        for (const t of crossTabs()) if (tabs[active] === t) t.api.update()
+      },
+      openCross: allowCross ? (config) => addCross(tab, config) : null,
+      onRename: (from, to) => { for (const t of crossTabs()) t.api.renameField(from, to) },
+    })
+    el.plank = tab.api
+    renderTabs()
+    return tab.api
+  }
+
+  // A cross-table of a data tab's rows, in its own tab; the same one again is
+  // shown rather than made twice.
+  const addCross = (source, config) => {
+    const same = tabs.findIndex((t) => {
+      if (t.source !== source) return false
+      const c = t.api.config()
+      const bins = config.bins || []
+      // Counts and shares have no value column, whatever was last chosen there.
+      return ['rows', 'cols', 'show'].every((k) => (c[k] || null) === (config[k] || null)) &&
+        (!config.value || c.value === config.value) &&
+        c.bins.every((bin, k) => !bin || !bins[k] || bin === bins[k])
+    })
+    if (same >= 0) {
+      activate(same)
+      return tabs[same].api
+    }
+    if (source.api.grid) source.api.grid.closePop()
+    const tab = newTab('Cross-table', true, source)
+    tab.api = mountCrossTable(tab.root, config, {
+      source: source.api,
+      sourceName: () => source.name,
+      store, override, x, standalone,
+      drill: async (cond) => {
+        activate(tabs.indexOf(source))
+        await source.api.addWhere(cond)
+        const n = source.api.state.view.length
+        notify(`${n.toLocaleString()} row${n === 1 ? '' : 's'} where ${cond}. Undo takes the filter off again.`, false, 6000)
+      },
+      openTable: (table, name, title) => openTable(table, { name, title })
+        .catch((err) => notify(String((err && err.message) || err), true)),
+      onName: (name, title) => {
+        if (tab.name === name && tab.title === title) return
+        Object.assign(tab, { name, title })
+        renderTabs()
+      },
       onShown: () => { if (tabs[active] === tab) tellShown() },
     })
     el.plank = tab.api
@@ -2798,11 +2904,17 @@ export function mount(el, x, opts = {}) {
   const closeTab = (k) => {
     const t = tabs[k]
     if (!t || !t.closable) return
-    t.api.destroy()
-    t.root.remove()
-    tabs.splice(k, 1)
+    const open = tabs[active]
+    // A data tab takes its cross-tables with it.
+    for (const gone of tabs.filter((u) => u === t || u.source === t)) {
+      gone.api.destroy()
+      gone.root.remove()
+      tabs.splice(tabs.indexOf(gone), 1)
+    }
     active = -1
-    if (tabs.length) activate(Math.min(k, tabs.length - 1))
+    // Stay on the tab in view if it is still there; from a cross-table, go back to its data.
+    const next = tabs.includes(open) ? open : tabs.includes(t.source) ? t.source : tabs[Math.min(k, tabs.length - 1)]
+    if (next) activate(tabs.indexOf(next))
     else {
       showBlank()
       tellShown()
@@ -3001,7 +3113,8 @@ export function mount(el, x, opts = {}) {
   const handle = {
     apiVersion: API_VERSION,
     get ready() { return first ? first.ready : Promise.resolve() },
-    get tabs() { return tabs.map((t) => ({ name: t.name, closable: t.closable })) },
+    /** kind: 'table', or 'crossTable' for a cross-table of another tab's rows. */
+    get tabs() { return tabs.map((t) => ({ name: t.name, closable: t.closable, kind: kindOf(t) })) },
     get active() { return active },
     /** The open tab's viewer (its state, grid, views...): not part of the stable API. */
     get viewer() { return active >= 0 ? tabs[active].api : null },
@@ -3011,7 +3124,10 @@ export function mount(el, x, opts = {}) {
     openFile: () => { if (allowOpen) openFile() },
     openFiles,
     openTable,
-    /** What the open tab shows, after its filters, search and sort: null until it is drawn. */
+    /**
+     * What the open tab shows, after its filters, search and sort: null until it is drawn. On a
+     * cross-table getColumns() and getRows() give its figures, and getView() is null.
+     */
     getView,
     getColumns,
     getRows,

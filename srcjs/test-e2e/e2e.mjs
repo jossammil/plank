@@ -1051,6 +1051,192 @@ await cpanel.locator('.pqv-btn[aria-label="Close the Counts panel"]').click()
 check('counts panel closes', await cpanel.isVisible(), false)
 check('counts button released', await countsBtn.getAttribute('aria-pressed'), 'false')
 
+// ---- cross-table: two columns in a tab of their own --------------------------------
+{
+  const X = '.pqv-cross:not([hidden])'
+  const x = page.locator(X)
+  const pick = async (label, value) => {
+    await x.getByLabel(label, { exact: true }).selectOption(value)
+    await settle()
+  }
+  // The table as text: { header: [...], rows: { West: { FALSE: '1,234', ..., Total: ... } } }
+  const read = () => page.evaluate((X) => {
+    const t = document.querySelector(X + ' .pqv-cross-table')
+    const texts = (els) => Array.from(els, (e) => (e.querySelector('.pqv-cross-label') || e).textContent)
+    const labels = texts(t.querySelectorAll('.pqv-cross-labels th'))
+    if (t.querySelector('thead .pqv-cross-total')) labels.push('Total')
+    const rows = {}
+    for (const tr of t.querySelectorAll('tbody tr, tfoot tr')) {
+      const [name, ...cells] = texts(tr.children)
+      rows[name] = Object.fromEntries(cells.map((c, k) => [labels[k], c]))
+    }
+    return { labels, names: Object.keys(rows), rows }
+  }, X)
+  const plain = (text) => +text.replace(/[,%]/g, '')
+  // Every cell agrees with R to the last digit shown.
+  const agrees = async (label, want) => {
+    const got = await read()
+    const wrong = []
+    for (const [r, cells] of Object.entries(want)) {
+      for (const [k, v] of Object.entries(cells)) {
+        const text = (got.rows[r] || {})[k] || 'nothing'
+        const digits = (text.replace('%', '').split('.')[1] || '').length
+        if (!(Math.abs(plain(text) - v) <= 0.5 * 10 ** -digits + 1e-9 * Math.abs(v))) wrong.push(`${r}/${k} ${text} not ${v}`)
+      }
+    }
+    check(`${label} matches R, totals too`, [got.names.length, got.labels.length, wrong.join('; ')].join('|'), '5|4|')
+  }
+  const tabNames = () => page.locator('.pqv:not([hidden]) .pqv-tab').allTextContents()
+  const goTo = async (name) => {
+    await page.locator('.pqv:not([hidden]) .pqv-tab', { hasText: name }).click()
+    await settle()
+  }
+
+  await page.evaluate(() => document.querySelector('.pqv').plank.addWhere('age >= 0')) // a first change, to undo past
+  await step()
+  await clear()
+  await page.keyboard.press('k')
+  await settle()
+  await page.locator('.pqv-counts select').nth(0).selectOption('region')
+  await settle()
+  await page.locator('.pqv-counts-tools button', { hasText: 'Cross-table' }).click()
+  await settle()
+  check('Cross-table opens a tab with the panel\'s column down the side', [(await tabNames()).at(-1).startsWith('region × '), await x.getByLabel('Rows', { exact: true }).inputValue()].join(), 'true,region')
+  await pick('Columns', 'enrolled')
+  check('its tab and title say what it shows', [(await tabNames()).at(-1), await x.locator('.pqv-title').textContent()].join('|'), 'region × enrolled|Number of rows: region × enrolled')
+  await agrees('cross-table: rows', expected.cross_rows)
+  await pick('Show', 'mean')
+  await pick('Value column', 'income')
+  await agrees('cross-table: mean income', expected.cross_mean_income)
+  await pick('Show', 'median')
+  await agrees('cross-table: median income', expected.cross_median_income)
+  await pick('Show', 'sum')
+  await agrees('cross-table: total income', expected.cross_sum_income)
+  await pick('Show', 'count')
+
+  // sorting by a column, and by the labels again
+  const sorts = (name) => x.locator('.pqv-cross-sort', { hasText: name })
+  await sorts('TRUE').click()
+  const byTrue = Object.entries(expected.cross_rows).filter(([r]) => r !== 'Total').sort((a, b) => b[1].TRUE - a[1].TRUE).map(([r]) => r)
+  check('a column header sorts the rows, largest first; the total stays last', (await read()).names.join(), [...byTrue, 'Total'].join())
+  check('the header says so', await x.locator('th[aria-sort]').evaluateAll((els) => els.map((e) => `${e.getAttribute('aria-sort')} ${e.querySelector('.pqv-cross-label').textContent}`).join()), 'descending TRUE')
+  await sorts('region').click()
+  check('the first header sorts by the labels', (await read()).names.join(), Object.keys(expected.cross_rows).join())
+
+  // totals off and on, swapping
+  await x.locator('.pqv-toggle', { hasText: 'Totals' }).click()
+  const bare = await read()
+  check('Totals off takes both away', [bare.names.length, bare.labels.join()].join('|'), '4|FALSE,TRUE,NA')
+  await x.locator('.pqv-toggle', { hasText: 'Totals' }).click()
+  await x.getByLabel('Swap rows and columns').click()
+  await settle()
+  const swapped = await read()
+  check('Swap turns it on its side', [swapped.names.join(), swapped.rows.TRUE.West].join('|'), `FALSE,TRUE,NA,Total|${expected.cross_rows.West.TRUE.toLocaleString('en-US')}`)
+  await x.getByLabel('Swap rows and columns').click()
+  await settle()
+
+  // copying and saving
+  const lines = (await page.evaluate((X) => document.querySelector(X).plank.text('\t'), X)).trim().split('\r\n')
+  check('Copy has the header, every row and the totals', [lines.length, lines[0], lines.at(-1).split('\t').at(-1)].join('|'), `6|region\tFALSE\tTRUE\tNA\tTotal|${expected.total}`)
+  const [csv] = await Promise.all([page.waitForEvent('download'), x.locator('button', { hasText: 'CSV' }).click()])
+  check('CSV is named after the columns', csv.suggestedFilename().endsWith('_region_by_enrolled.csv'), true)
+  check('CSV holds plain numbers', readFileSync(await csv.path(), 'utf8').split('\r\n')[1], `Midwest,${Object.values(expected.cross_rows.Midwest).join(',')}`)
+
+  // a figure's rows, and back
+  await x.locator('tbody tr', { hasText: 'West' }).last().locator('td').nth(1).click()
+  await step()
+  check('clicking a figure shows its rows in the data tab', [await count(), await page.locator('.pqv-query-input').first().inputValue()].join('|'), `${expected.cross_rows.West.TRUE}|region = 'West' AND enrolled = TRUE`)
+  await goTo('region × enrolled')
+  check('the cross-table has followed', [(await read()).names.join(), await x.locator('.pqv-cross-note').textContent()].join('|'),
+    `West,Total|Plank demo: ${expected.cross_rows.West.TRUE.toLocaleString('en-US')} of 100,000 rows`)
+  await x.locator('button', { hasText: 'Undo filter' }).click()
+  await step()
+  await agrees('Undo filter brings them all back: it', expected.cross_rows)
+  check('and has nothing more to undo', await x.locator('button', { hasText: 'Undo filter' }).isVisible(), false)
+
+  // the keyboard: one stop, arrows, Enter
+  const focused = () => page.evaluate(() => document.activeElement.textContent)
+  await x.locator('tbody [tabindex="0"]').focus()
+  await page.keyboard.press('End')
+  await page.keyboard.press('ArrowDown')
+  check('arrow keys move from cell to cell', await focused(), expected.cross_rows.Northeast.Total.toLocaleString('en-US'))
+  check('one cell takes the Tab key', await x.locator('.pqv-cross-table [tabindex="0"]').count(), 1)
+  await page.keyboard.press('Enter')
+  await step()
+  check('Enter on a total shows the whole row\'s', [await count(), await page.locator('.pqv-query-input').first().inputValue()].join('|'), `${expected.cross_rows.Northeast.Total}|region = 'Northeast'`)
+  await clear()
+
+  // filters set in the data tab
+  await query('age >= 65')
+  await step()
+  await goTo('region × enrolled')
+  await pick('Show', 'row')
+  await agrees('cross-table of a filtered table: % of row', expected.cross_share_older)
+  check('no Undo filter for a filter set by hand', await x.locator('button', { hasText: 'Undo filter' }).isVisible(), false)
+  // undo keys belong to the tab in view
+  await page.evaluate(() => document.activeElement.blur())
+  await page.keyboard.press('ControlOrMeta+z')
+  await step()
+  check('undo keys leave the hidden data tab alone', await page.evaluate(() => document.querySelector('.pqv').plank.state.view.length < 100000), true)
+  await goTo('Plank demo')
+  await query('age > 1000')
+  await step()
+  await goTo('region × enrolled')
+  check('no rows: it says so', [await x.locator('.pqv-cross-msg').textContent(), await x.locator('tbody tr').count(), await x.locator('button', { hasText: 'Copy' }).isDisabled()].join('|'), 'No rows match the current filters.|0|true')
+  await goTo('Plank demo')
+  await query('')
+  await step()
+
+  // ranges, months, long and wide tables
+  await goTo('region × enrolled')
+  await pick('Show', 'count')
+  await pick('Columns', 'visit_date')
+  check('many days start grouped by month', [await x.getByLabel('Group the columns by').inputValue(), (await read()).labels.length].join(), `month,${expected.visit_months + 1}`)
+  await x.getByLabel('Group the columns by').selectOption('value')
+  await settle()
+  check('at most 100 columns are drawn, and it says so', [await x.locator('.pqv-cross-labels th').count(), (await x.locator('.pqv-cross-foot').textContent()).includes('Only the first 100 columns are drawn; the totals cover them all.')].join(), '100,true')
+  check('totals still cover every column', (await read()).rows.Total.Total, '100,000')
+  await pick('Columns', 'enrolled')
+  await pick('Rows', 'record_id')
+  check('a long table starts with 300 rows', await x.locator('tbody tr').count(), 300)
+  await x.locator('.pqv-cross-foot button').click()
+  check('Show 300 more', await x.locator('tbody tr').count(), 600)
+  check('headers and totals stay in view', await page.evaluate((X) => {
+    const box = document.querySelector(X + ' .pqv-cross-body')
+    box.scrollTop = 2000
+    const r = (s) => document.querySelector(`${X} ${s}`).getBoundingClientRect()
+    const b = box.getBoundingClientRect()
+    return [Math.abs(r('thead').top - b.top) < 3000, Math.abs(r('thead th').top - b.top) < 2, Math.abs(r('tfoot th').bottom - (b.top + box.clientHeight)) < 2].join()
+  }, X), 'true,true,true')
+  await pick('Columns', '')
+  check('one column alone shows its total', await x.locator('thead .pqv-cross-label').allTextContents().then((t) => t.join()), 'record_id,Number of rows')
+  await pick('Rows', 'region')
+  await pick('Columns', 'enrolled')
+
+  // the same one is not opened twice; another is
+  await goTo('Plank demo')
+  await page.locator('.pqv-counts').getByLabel('Then by', { exact: true }).selectOption('enrolled')
+  await settle()
+  await page.locator('.pqv-counts-tools button', { hasText: 'Cross-table' }).click()
+  await settle()
+  check('asking for the same cross-table shows the open one', (await tabNames()).join('|'), 'Plank demo|region × enrolled')
+  await x.locator('button', { hasText: 'Open as table' }).click()
+  await step()
+  check('Open as table: an ordinary tab with the same figures', await page.evaluate(() => {
+    const p = document.querySelector('.pqv:not([hidden])').plank
+    return [p.ds.n, p.state.cols.map((c) => c.name).join(), p.state.cols.at(-1).num[4]].join('|')
+  }), `5|region,FALSE,TRUE,NA,Total|${expected.total}`)
+  await page.locator('.pqv:not([hidden]) .pqv-tabclose').last().click()
+  await settle()
+  await goTo('region × enrolled')
+  await page.locator('.pqv:not([hidden]) .pqv-tabclose').click()
+  await settle()
+  check('closing it goes back to the data', [await page.locator('.pqv-cross').count(), await page.evaluate(() => document.querySelector('.pqv').hidden)].join(), '0,false')
+  await page.locator('.pqv-counts').getByLabel('Then by', { exact: true }).selectOption('')
+  await page.locator('.pqv-counts-tools button').last().click()
+  await settle()
+}
+
 // ---- views ----------------------------------------------------------------------
 const viewsBtn = page.locator('.pqv-toolbar .pqv-viewsbtn')
 const vpanel = page.locator('.pqv-viewspanel')

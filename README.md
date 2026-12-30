@@ -186,6 +186,20 @@ plank(my_data, formats = list(income = list(decimals = 2, big_mark = TRUE)))
     a condition to the WHERE query (`region = 'West'`), so the table shows
     exactly the rows counted, and undo takes it back.
   - **Copy** and **CSV** give every group, not only those shown.
+- **Cross-table.** **Cross-table**, in the Counts panel or the command palette,
+  opens a tab with one column's values down the side, another's across the
+  top, and totals on both.
+  - **Show** picks what the cells hold: the number of rows, their share of the
+    row, the column or all rows, or the mean, median, sum, minimum or maximum
+    of a number column. Numbers and dates group as in Counts.
+  - It follows the filters of the tab it came from. Click a figure, a label or
+    a total to see its rows there; **Undo filter** takes that back.
+  - Totals are worked out from the rows themselves, so a total mean is the mean
+    of every row. **Totals** hides them.
+  - Click a heading to sort the rows by it; ⇄ swaps rows and columns.
+  - **Copy** and **CSV** give every row, and **Open as table** makes an ordinary
+    tab of the figures, which no longer follows the filters. At most 100
+    columns are shown; the totals cover them all.
 - **Summary row.** The **Summary** button (or `S`) shows a row at the foot of
   the table with one figure per column, over the rows the filters keep: the
   mean of numbers, the share TRUE of logical columns, the earliest date and
@@ -397,6 +411,7 @@ const viewer = Plank.mount(element, { title: 'Results', theme: 'dark', minimal: 
   storagePrefix: 'myapp.plank.', // keys Plank keeps in localStorage (default 'plank.')
   remember: true,                // false: save nothing; what you pass in always applies
   allowOpen: false,              // hide "+", the Open button and the O key; ignore dropped files
+  crossTable: true,              // offer cross-tables, which open in tabs (default: same as allowOpen)
 })
 await viewer.openTable({ columns: ['id', 'name'], rows: [[1, 'ann'], [2, 'bob']] }, { name: 'People' })
 await viewer.openFiles([file])   // CSV, TSV, .xlsx or parquet File objects, as tabs
@@ -428,9 +443,12 @@ viewer.destroy()
   `null` until a table is drawn. `getRows({ start, limit })` gives up to 1,000
   rows unless you ask for more, with numbers and booleans as they are, dates
   as text and `null` where missing; `openTable()` takes what it returns.
-  `onChange(fn)` calls `fn({ tab, name, columns, rows, total })` shortly after
+  `onChange(fn)` calls `fn({ tab, name, kind, columns, rows, total })` shortly after
   any of that changes (`fn(null)` when no table is open) and returns a
   function that stops it. (New in 0.16.)
+- **Cross-table tabs** (new in 0.18) have `kind: 'crossTable'` in `viewer.tabs`
+  and in what `onChange` reports; the others have `'table'`. While one is open,
+  `getColumns()` and `getRows()` give its figures and `getView()` is `null`.
 - **Storage:** every key starts with `storagePrefix`, so apps on one site
   never read or clear each other's settings. `Plank.storedItems({ prefix })`
   and `Plank.clearStored({ prefix })` do the same without a viewer.
