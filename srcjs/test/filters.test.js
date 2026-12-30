@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { buildColumn } from '../src/store.js'
-import { computeView, emptySpec, isActive, textError, compileRegex, hasOptions } from '../src/filters.js'
+import { computeView, facetCounts, emptySpec, isActive, textError, compileRegex, hasOptions } from '../src/filters.js'
 
 const N = 12
 const num = buildColumn('num', [5, 3, null, 8, 1, 9, 2, null, 7, 4, 6, 10])
@@ -166,4 +166,58 @@ test('OR combines with invert and missing-value rules per column', () => {
   assert.deepEqual(rows({ filters: [{ col: num, spec: spec({ na: 'only', join: 'or' }) }, { col: cat, spec: c }] }),
     [2, 3, 7, 11])
   assert.equal(hasOptions(spec({ join: 'or' })), true)
+})
+
+// ---- counts beside a checklist's values -----------------------------------
+
+const facet = (col, q) => {
+  const { counts, missing, rows } = facetCounts(col, { n: N, ...q })
+  return { ...(counts ? Object.fromEntries(col.levels.map((l, c) => [l, counts[c]])) : {}), missing, rows }
+}
+const only = (...levels) => new Set(levels.map((l) => cat.levels.indexOf(l)))
+
+test('checklist counts: every row without filters', () => {
+  assert.deepEqual(facet(cat, {}), { a: 5, b: 3, c: 3, missing: 1, rows: 12 })
+  assert.deepEqual(facet(cat, {}), { ...Object.fromEntries(cat.levels.map((l, c) => [l, cat.counts[c]])), missing: cat.nullCount, rows: N })
+})
+
+test("checklist counts follow other filters, the search and WHERE, but not the column's own", () => {
+  const own = { col: cat, spec: spec({ codes: only('a') }) }
+  const big = { col: num, spec: spec({ min: 5 }) } // rows 0 a, 3 c, 5 b, 8 a, 10 a, 11 c
+  assert.deepEqual(facet(cat, { filters: [own] }), { a: 5, b: 3, c: 3, missing: 1, rows: 12 })
+  assert.deepEqual(facet(cat, { filters: [own, big] }), { a: 3, b: 1, c: 2, missing: 0, rows: 6 })
+  // the own column's missing-values rule and NOT are left out too
+  const odd = { col: cat, spec: spec({ codes: only('a'), invert: true, na: 'exclude' }) }
+  assert.deepEqual(facet(cat, { filters: [odd] }), { a: 5, b: 3, c: 3, missing: 1, rows: 12 })
+  // a filter that is switched off does not count
+  assert.equal(facet(cat, { filters: [{ col: num, spec: spec({ min: 5, paused: true }) }] }).rows, 12)
+  assert.deepEqual(facet(cat, { search: 'true', searchCols: [lgl] }), { a: 2, b: 2, c: 1, missing: 0, rows: 5 })
+  const queryMask = Uint8Array.from({ length: N }, (_, i) => (i < 5 ? 1 : 0))
+  assert.deepEqual(facet(cat, { queryMask }), { a: 2, b: 1, c: 1, missing: 1, rows: 5 })
+  assert.deepEqual(Array.from(queryMask), [1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0], 'the mask passed in is not changed')
+})
+
+test('the counts of the ticked values add up to the rows shown', () => {
+  const filters = [{ col: cat, spec: spec({ codes: only('a', 'c') }) }, { col: num, spec: spec({ min: 5 }) }]
+  const f = facet(cat, { filters })
+  assert.equal(f.a + f.c, rows({ filters }).length)
+})
+
+test('checklist counts with OR filters', () => {
+  const or = (col, over) => ({ col, spec: spec({ join: 'or', ...over }) })
+  const high = or(num, { min: 9 }) // rows 5 b, 11 c
+  const yes = or(lgl, { bool: true }) // rows 0 a, 3 c, 5 b, 8 a, 9 b
+  // a column outside the group follows the group
+  assert.deepEqual(facet(cat, { filters: [high, yes] }), { a: 2, b: 2, c: 2, missing: 0, rows: 6 })
+  // one inside it adds its rows whatever the others keep
+  const mine = or(cat, { codes: only('a') })
+  assert.deepEqual(facet(cat, { filters: [mine, high, yes] }), { a: 5, b: 3, c: 3, missing: 1, rows: 12 })
+  // AND filters still apply to it
+  const early = { col: day, spec: spec({ max: Date.UTC(2024, 0, 6) }) }
+  assert.deepEqual(facet(cat, { filters: [mine, high, early] }), { a: 2, b: 2, c: 1, missing: 1, rows: 6 })
+})
+
+test('missing values under the other filters, for a column without a checklist', () => {
+  const b = { col: cat, spec: spec({ codes: only('b', 'c') }) } // rows 1, 3, 5, 7, 9, 11; row 7 has no number
+  assert.deepEqual(facet(num, { filters: [b, { col: num, spec: spec({ na: 'exclude' }) }] }), { missing: 1, rows: 6 })
 })

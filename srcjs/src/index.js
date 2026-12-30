@@ -5,7 +5,7 @@ import { createStore, storedItems, clearStored } from './storage.js'
 import { decodeBase64, openDataset, datasetFromColumns } from './load.js'
 import { columnType, tableToColumns, viewRows } from './table.js'
 import { ui, localBadge } from './ui.js'
-import { computeView, emptySpec, isActive, hasOptions, compileRegex } from './filters.js'
+import { computeView, facetCounts, emptySpec, isActive, hasOptions, compileRegex } from './filters.js'
 import { parseQuery, compileQuery, evaluateQuery, resolveColumn, QueryError } from './query.js'
 import { toCSV } from './csv.js'
 import { toXLSX, toRDS, toParquet, toTSV, XLSX_MAX_ROWS } from './export.js'
@@ -442,17 +442,21 @@ function mountInstance(el, x, ctx = {}) {
       return spec
     }
 
+    // Everything that decides which rows show, for filters.js.
+    const rowQuery = () => ({
+      n: ds.n,
+      filters: state.cols.map((col) => ({ col, spec: getSpec(col.name) })),
+      search: state.search,
+      searchRegex: state.searchRegex,
+      searchInvert: state.searchInvert,
+      searchCols: state.cols,
+      queryMask: state.queryMask,
+    })
     const recompute = (resetScroll = true) => {
       const t = performance.now()
       const byName = new Map(state.cols.map((c) => [c.name, c]))
       state.view = computeView({
-        n: ds.n,
-        filters: state.cols.map((col) => ({ col, spec: getSpec(col.name) })),
-        search: state.search,
-        searchRegex: state.searchRegex,
-        searchInvert: state.searchInvert,
-        searchCols: state.cols,
-        queryMask: state.queryMask,
+        ...rowQuery(),
         sort: state.sort.map((s) => ({ col: byName.get(s.name), dir: s.dir })),
       })
       timings.lastCompute = performance.now() - t
@@ -460,6 +464,7 @@ function mountInstance(el, x, ctx = {}) {
       grid.setView(state.view, resetScroll)
       updateStatus()
       refreshChartsSoon()
+      popSoon()
       updateFullQuery()
       updateExportSize()
       countsSoon()
@@ -470,6 +475,8 @@ function mountInstance(el, x, ctx = {}) {
       if (ctx.onShown) ctx.onShown()
     }
     const recomputeSoon = debounce(recompute, 90)
+    // An open checklist or options window recounts after the filters change.
+    const popSoon = debounce(() => grid.refreshPop(), 120)
     let counts = null
     const countsSoon = debounce(() => counts && counts.update(), 120)
     let detail = null
@@ -593,6 +600,12 @@ function mountInstance(el, x, ctx = {}) {
       root: el,
       n: ds.n,
       getSpec,
+      getFacet: (col) => {
+        const t = performance.now()
+        const out = facetCounts(col, rowQuery())
+        timings.lastFacet = performance.now() - t
+        return out
+      },
       onFilter: (_name, debounced) => (debounced ? recomputeSoon() : (recomputeSoon.cancel(), recompute())),
       onSort: (name, additive) => {
         const k = state.sort.findIndex((s) => s.name === name)

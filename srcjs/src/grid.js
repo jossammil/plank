@@ -55,6 +55,8 @@ export class Grid {
    * @param {HTMLElement} opts.root widget root, used to position popovers
    * @param {number} opts.n total rows in the dataset
    * @param {(name: string) => object} opts.getSpec filter spec for a column
+   * @param {(col: object) => {counts: Uint32Array|null, missing: number, rows: number}} opts.getFacet
+   *   rows per value of a column under every filter but its own (facetCounts in filters.js)
    * @param {(name: string, debounced: boolean) => void} opts.onFilter
    * @param {(name: string, additive: boolean) => void} opts.onSort
    * @param {(col: object, row: number, cell: HTMLElement) => void} [opts.onMarkCell] click on a marker cell
@@ -972,10 +974,17 @@ export class Grid {
     if (focus) focus.focus()
   }
 
+  /** Repaint the counts in the open popover, if it shows any. */
+  refreshPop() {
+    if (this.pop && this.pop.refresh) this.pop.refresh()
+  }
+
   openOptions(col, spec, anchor, onChange) {
     const sections = []
+    let recount = null
     const group = (title, name, choices, get, set) => {
-      const box = h('fieldset', { class: 'pqv-opt-group' }, h('legend', { text: title }))
+      const legend = h('legend', { text: title })
+      const box = h('fieldset', { class: 'pqv-opt-group' }, legend)
       for (const [value, label] of choices) {
         const radio = h('input', { type: 'radio', name, value })
         radio.checked = get() === value
@@ -988,6 +997,7 @@ export class Grid {
         box.append(h('label', { class: 'pqv-opt-item' }, radio, h('span', { text: label })))
       }
       sections.push(box)
+      return legend
     }
     const id = 'pqv' + Math.random().toString(36).slice(2, 8)
 
@@ -1009,10 +1019,17 @@ export class Grid {
     group('Show', id + 's', [['keep', 'Matching rows'], ['invert', 'Everything but the matches']],
       () => (spec.invert ? 'invert' : 'keep'), (v) => { spec.invert = v === 'invert' })
     if (col.nullCount > 0) {
-      const pct = (col.nullCount / col.n) * 100
-      group(`Missing values (${col.nullCount.toLocaleString()}, ${pct < 0.1 ? '<0.1' : pct.toFixed(pct >= 10 ? 0 : 1)}%)`, id + 'n',
+      const legend = group('Missing values', id + 'n',
         [['any', 'Show'], ['exclude', 'Hide'], ['only', 'Only missing']],
         () => spec.na, (v) => { spec.na = v })
+      // Like a checklist's counts: under every filter but this column's own.
+      recount = () => {
+        const { missing, rows } = this.opts.getFacet(col)
+        const pct = rows ? (missing / rows) * 100 : 0
+        legend.textContent = `Missing values (${missing.toLocaleString()}, ${pct > 0 && pct < 0.1 ? '<0.1' : pct.toFixed(pct >= 10 || !pct ? 0 : 1)}%)`
+        legend.title = missing === col.nullCount ? '' : `${missing.toLocaleString()} of ${col.nullCount.toLocaleString()}, with your other filters on`
+      }
+      recount()
     } else {
       sections.push(h('div', { class: 'pqv-opt-note', text: 'No missing values in this column.' }))
     }
@@ -1057,6 +1074,7 @@ export class Grid {
       h('div', { class: 'pqv-opt-body' }, sections),
       h('div', { class: 'pqv-pop-foot' }, reset))
     this.openPop(anchor, el, el.querySelector('input:checked') || el.querySelector('input'))
+    this.pop.refresh = recount
   }
 
   openLevels(col, spec, anchor, onChange) {
@@ -1066,12 +1084,27 @@ export class Grid {
       if (!col.counts[code]) return
       const cb = h('input', { type: 'checkbox' })
       cb.checked = spec.codes === null || spec.codes.has(code)
-      const row = h('label', { class: 'pqv-pop-item' }, cb,
-        h('span', { class: 'pqv-pop-name', text: level === '' ? '(empty)' : level }),
-        h('span', { class: 'pqv-pop-count', text: col.counts[code].toLocaleString() }))
-      items.push({ cb, code, row, level, lower: level.toLowerCase() })
+      const name = level === '' ? '(empty)' : level
+      const count = h('span', { class: 'pqv-pop-count' })
+      const row = h('label', { class: 'pqv-pop-item' }, cb, h('span', { class: 'pqv-pop-name', text: name }), count)
+      items.push({ cb, code, row, count, name, level, lower: level.toLowerCase() })
       list.append(row)
     })
+    // Rows per value under every other filter. Values with none left stay in
+    // the list, dimmed, so they can still be ticked and nothing jumps about.
+    const note = h('div', { class: 'pqv-pop-note', text: 'Counts follow your other filters' })
+    const recount = () => {
+      const { counts, rows } = this.opts.getFacet(col)
+      for (const it of items) {
+        const k = counts[it.code]
+        const all = col.counts[it.code]
+        it.count.textContent = k.toLocaleString()
+        it.row.title = `${it.name}: ${k === all ? '' : k.toLocaleString() + ' of '}${all.toLocaleString()} row${all === 1 ? '' : 's'}`
+        it.row.classList.toggle('pqv-pop-none', !k)
+      }
+      note.hidden = rows === col.n
+    }
+    recount()
     const commit = () => {
       const set = new Set()
       for (const it of items) if (it.cb.checked) set.add(it.code)
@@ -1138,9 +1171,11 @@ export class Grid {
       h('div', { class: 'pqv-pop-actions' },
         h('button', { class: 'pqv-link', type: 'button', text: 'All', onclick: () => setAll(true) }),
         h('button', { class: 'pqv-link', type: 'button', text: 'None', onclick: () => setAll(false) }),
-        onlyBtn, shown))
+        onlyBtn, shown),
+      note)
     const el = h('div', { class: 'pqv-pop', role: 'dialog', 'aria-label': `${col.name} values` }, top, list)
     this.openPop(anchor, el, search)
+    this.pop.refresh = recount
   }
 
   // ---- body -------------------------------------------------------------

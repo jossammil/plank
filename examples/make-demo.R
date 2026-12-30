@@ -70,6 +70,12 @@ expected <- list(
   or_age_income = sum(demo$age >= 61 | demo$income >= 100000, na.rm = TRUE),
   or_age_income_west = sum((demo$age >= 61 | demo$income >= 100000) & demo$region == "West", na.rm = TRUE),
 
+  # counts beside a checklist's values, with other columns filtered
+  facet_state_west = as.list(table(demo$state[demo$region == "West"])),
+  facet_region_west_young = as.list(table(demo$region[demo$age <= 30 & !is.na(demo$age)])),
+  facet_state_or = as.list(table(demo$state[(demo$age >= 61 | demo$income >= 100000) %in% TRUE])),
+  facet_age_na_west = sum(is.na(demo$age[demo$region == "West"])),
+
   # exports of region == 'West' (first 10 columns), read back in R
   west_income_sum = sum(demo$income[demo$region == "West"], na.rm = TRUE),
   west_age_na = sum(is.na(demo$age[demo$region == "West"])),

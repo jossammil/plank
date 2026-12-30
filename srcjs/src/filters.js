@@ -320,6 +320,46 @@ export function sortView(view, sort, radixRows = RADIX_ROWS) {
   })
 }
 
+/** 1 for each row that passes the WHERE query, the column filters and the search. */
+function rowMask({
+  n, filters = [], search = '', searchRegex = false, searchInvert = false,
+  searchCols = [], queryMask = null,
+}) {
+  const mask = queryMask ? Uint8Array.from(queryMask) : new Uint8Array(n).fill(1)
+  applyFilters(mask, filters)
+  if (search.trim()) applySearch(mask, searchCols, search, searchRegex, searchInvert)
+  return mask
+}
+
+/**
+ * What a column's checklist shows beside each value: the rows left by every
+ * filter except the column's own, so a value that is not ticked still says how
+ * many rows ticking it would bring back. An OR filter adds its rows whatever
+ * the other OR filters keep, so for a column set to OR the whole group is
+ * left out.
+ * @param {object} col
+ * @param {object} q the query, as computeView() takes it (its sort is ignored)
+ * @returns {{ counts: Uint32Array|null, missing: number, rows: number }} counts per level code
+ *   (null unless the column is a category), missing values, and rows counted
+ */
+export function facetCounts(col, q) {
+  const all = q.filters || []
+  const own = all.find((f) => f.col === col)
+  const either = !!own && own.spec.join === 'or'
+  const mask = rowMask({ ...q, filters: all.filter((f) => f.col !== col && !(either && f.spec.join === 'or')) })
+  const { codes, isNull } = col
+  const counts = col.type === 'category' ? new Uint32Array(col.levels.length) : null
+  let missing = 0
+  let rows = 0
+  for (let i = 0; i < mask.length; i++) {
+    if (!mask[i]) continue
+    rows++
+    if (isNull[i]) missing++
+    else if (counts) counts[codes[i]]++
+  }
+  return { counts, missing, rows }
+}
+
 /**
  * @param {object} q
  * @param {number} q.n total rows
@@ -332,13 +372,9 @@ export function sortView(view, sort, radixRows = RADIX_ROWS) {
  * @param {{col: object, dir: 'asc'|'desc'}[]} [q.sort]
  * @returns {Uint32Array} matching row indices in display order
  */
-export function computeView({
-  n, filters = [], search = '', searchRegex = false, searchInvert = false,
-  searchCols = [], queryMask = null, sort = [],
-}) {
-  const mask = queryMask ? Uint8Array.from(queryMask) : new Uint8Array(n).fill(1)
-  applyFilters(mask, filters)
-  if (search.trim()) applySearch(mask, searchCols, search, searchRegex, searchInvert)
+export function computeView(q) {
+  const { n, sort = [] } = q
+  const mask = rowMask(q)
   let count = 0
   for (let i = 0; i < n; i++) count += mask[i]
   const view = new Uint32Array(count)

@@ -1501,6 +1501,11 @@ select.pqv-input {
   gap: 4px;
 }
 
+/* leaves room for the .* button beside it */
+.pqv-pop-find .pqv-input {
+  flex: 1 1 0;
+}
+
 .pqv-pop-shown {
   margin-left: auto;
   color: var(--pqv-muted);
@@ -1655,6 +1660,16 @@ select.pqv-input {
   color: var(--pqv-muted);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+}
+
+/* a value with no rows left by the other filters: still there to tick */
+.pqv-pop-none .pqv-pop-name {
+  color: var(--pqv-muted);
+}
+
+.pqv-pop-note {
+  color: var(--pqv-muted);
+  font-size: 11px;
 }
 
 /* ---- states ------------------------------------------------------------ */
