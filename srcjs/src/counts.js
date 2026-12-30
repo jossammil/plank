@@ -10,10 +10,10 @@ import {
 
 const PAGE = 300
 const MIN_COL = 40
-const VALUE_TAGS = new Set(['int', 'dbl', 'lgl'])
+export const VALUE_TAGS = new Set(['int', 'dbl', 'lgl'])
 const STAT_LABEL = Object.fromEntries(STATS)
 
-const csvField = (s) => (/[",\r\n]/.test(s) || /^\s|\s$/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s)
+export const csvField = (s) => (/[",\r\n]/.test(s) || /^\s|\s$/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s)
 
 function pct(count, total) {
   if (!total) return '0%'
@@ -63,6 +63,7 @@ export class CountsPanel {
    * @param {(cond: string) => void} opts.onDrill add a condition to the WHERE query
    * @param {(text: string) => Promise<boolean>} opts.copyText
    * @param {(blob: Blob) => void} opts.download save a CSV of the counts
+   * @param {() => void} [opts.onCrossTable] open the panel's columns as a cross-table; no button without it
    * @param {() => void} opts.onClose
    * @param {() => void} [opts.onChange] the panel was opened, closed or set to count differently
    * @param {(px: number) => void} [opts.onHeight] the table's height was dragged
@@ -103,6 +104,10 @@ export class CountsPanel {
     this.info = h('span', { class: 'pqv-counts-info', 'aria-live': 'polite' })
     this.copyBtn = h('button', { class: 'pqv-btn pqv-btn-sm', type: 'button', text: 'Copy', title: 'Copy every group as tab-separated text' })
     this.csvBtn = h('button', { class: 'pqv-btn pqv-btn-sm', type: 'button', text: 'CSV', title: 'Download every group as a CSV file' })
+    this.crossBtn = opts.onCrossTable ? h('button', {
+      class: 'pqv-btn pqv-btn-sm', type: 'button', text: 'Cross-table', onclick: () => opts.onCrossTable(),
+      title: 'Open a cross-table with totals in a new tab: one column down the side, the other across the top',
+    }) : null
     this.closeBtn = h('button', { class: 'pqv-btn pqv-btn-sm pqv-icon-sm', type: 'button', text: '×', title: 'Close the Counts panel', 'aria-label': 'Close the Counts panel' })
     this.table = h('table', { class: 'pqv-counts-table' })
     this.scroll = h('div', { class: 'pqv-counts-scroll' }, this.table)
@@ -122,7 +127,7 @@ export class CountsPanel {
         h('span', { class: 'pqv-counts-pick' }, this.valueSel, this.statSel),
         this.barsBox,
         this.info,
-        h('span', { class: 'pqv-counts-tools' }, this.copyBtn, this.csvBtn, this.closeBtn)),
+        h('span', { class: 'pqv-counts-tools' }, this.crossBtn, this.copyBtn, this.csvBtn, this.closeBtn)),
       this.msg,
       this.scroll,
       h('div', { class: 'pqv-counts-foot' }, this.shown, this.more,

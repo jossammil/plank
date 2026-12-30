@@ -265,6 +265,7 @@ the same function (`datasetFromColumns` in `load.js`).
 | `picker.js` | The column list (search, tick, drag to reorder, group All/None) |
 | `spark.js` | The small distribution charts in the column list |
 | `counts.js` + `summary.js` | The Counts panel (UI) and its pure group counting |
+| `crosstab.js` + `pivot.js` | A cross-table tab (UI) and its pure counting: `buildPivot`, sorting, text and the WHERE condition behind each cell. It reads its data tab through a few functions on that tab's viewer (`fields`, `getCol`, `addWhere`...), and the shell tells it when the rows there change |
 | `figures.js` | The summary row's figures: one number for a column over a view → `columnFigure`, and its text (pure functions). `grid.js` draws the row (`buildFoot`, `setFigure`); `index.js` works the figures out in short slices |
 | `detail.js` | The row panel |
 | `markers.js` | Marker columns (Mark) and how they are saved |
@@ -315,7 +316,8 @@ the same function (`datasetFromColumns` in `load.js`).
   - `plank.migrated`: written once old `pqview.*` keys have been copied
     (only when there were any). Clearing keeps it.
 - **The embedding API** (`mount(el, x, opts)` in `index.js`, documented in
-  the README): `opts` sets the storage prefix, `remember` and `allowOpen`;
+  the README): `opts` sets the storage prefix, `remember`, `allowOpen`
+  and `crossTable`;
   the returned handle opens files and tables, says what is on screen
   (`getView`, `getColumns`, `getRows`, `onChange`; `viewRows` in `table.js`
   makes the values), sets the theme and minimal view (an `override` shared
@@ -526,7 +528,7 @@ from `srcjs/`; commit `site/bench.json`.
 | JS unit | `srcjs/test/*.test.js` | `npm test` (node:test) | Pure logic: store, filters, query, CSV, exports, import, crypto, views, appearance, counts |
 | R | `tests/testthat/` | `devtools::test()` | Payload building, encoding, saving, views, encryption round trips |
 | End-to-end | `srcjs/test-e2e/e2e.mjs` | `npm run e2e` | The real page in Chrome / WebKit: filters, queries, exports, keyboard, tabs, password files... |
-| Embedding | `srcjs/test-e2e/embed.mjs` | `npm run e2e:embed` | `Plank.mount` options and handle on a plain page: storage prefix, `remember`, `allowOpen`, `openTable`, `getView`, `getColumns`, `getRows`, `onChange`, `setTheme`, `clearSaved`, `Plank.ui` |
+| Embedding | `srcjs/test-e2e/embed.mjs` | `npm run e2e:embed` | `Plank.mount` options and handle on a plain page: storage prefix, `remember`, `allowOpen`, `crossTable`, `openTable`, `getView`, `getColumns`, `getRows`, `onChange`, `setTheme`, `clearSaved`, `Plank.ui` |
 
 How the e2e test knows the right answers: `make-demo.R` applies the same
 filters in R and writes the counts to `examples/demo-expected.json`; the

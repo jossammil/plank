@@ -42,6 +42,20 @@ figures <- function(d) list(
   updated_at = list(min = format(min(d$updated_at), "%Y-%m-%d %H:%M:%S"), max = format(max(d$updated_at), "%Y-%m-%d %H:%M:%S"))
 )
 
+# Region down the side, enrolled across the top, totals on both: value(cell, its row)
+# of the rows behind each cell.
+cross <- function(d, value) {
+  e <- ifelse(is.na(d$enrolled), "NA", as.character(d$enrolled))
+  each <- function(x) sapply(x, identity, simplify = FALSE, USE.NAMES = TRUE)
+  lapply(each(c(sort(unique(d$region)), "Total")), function(r) {
+    row <- if (r == "Total") rep(TRUE, nrow(d)) else d$region == r
+    lapply(each(c("FALSE", "TRUE", "NA", "Total")), function(k) {
+      value(d[row & (k == "Total" | e == k), ], d[row, ])
+    })
+  })
+}
+older <- demo[demo$age >= 65 & !is.na(demo$age), ]
+
 # Row counts the viewer should reproduce for the same filters.
 expected <- list(
   total = n,
@@ -94,6 +108,13 @@ expected <- list(
   # the summary row, over every row and over one state's older people
   figures_all = figures(demo),
   figures_alabama_old = figures(demo[demo$state == "Alabama" & demo$age >= 65 & !is.na(demo$age), ]),
+
+  # cross-tables of region by enrolled
+  cross_rows = cross(demo, function(d, row) nrow(d)),
+  cross_mean_income = cross(demo, function(d, row) mean(d$income, na.rm = TRUE)),
+  cross_median_income = cross(demo, function(d, row) stats::median(d$income, na.rm = TRUE)),
+  cross_sum_income = cross(demo, function(d, row) sum(d$income, na.rm = TRUE)),
+  cross_share_older = cross(older, function(d, row) 100 * nrow(d) / nrow(row)),
 
   # exports of region == 'West' (first 10 columns), read back in R
   west_income_sum = sum(demo$income[demo$region == "West"], na.rm = TRUE),
