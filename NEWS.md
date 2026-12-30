@@ -1,3 +1,17 @@
+# plank 0.20.0
+
+* **Formulas can use calculated columns and marks,** not only the file's own
+  columns. The new column is worked out again whenever a formula or a mark it
+  uses changes, and keeps its filter. **Insert a column** lists them too.
+* Marks that are numbers count as numbers where one is needed, as in
+  `MEAN(rating_1, rating_2)` or `rating >= 3`; other marks count as missing
+  there. The WHERE query does the same.
+* Renaming a column updates the formulas that use it. Deleting one that others
+  need says which would stop working, and asks first. A formula that would go
+  round in a circle is refused.
+* A new column's name can no longer match another in all but upper and lower
+  case, because formulas and the WHERE query could not tell them apart.
+
 # plank 0.19.0
 
 * **Calculated columns.** **+ Calculated column**, at the top of the column

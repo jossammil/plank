@@ -18,7 +18,10 @@ import { fullQueryParts, formatFullQuery } from './sql.js'
 import {
   makeMarker, setMarks, usedValues, serializeMarkers, deserializeMarkers, fingerprint,
 } from './markers.js'
-import { readFormula, buildCalculated, brokenCalculated, formulaLabel, formulaName, serializeFormulas, deserializeFormulas } from './calc.js'
+import {
+  readFormula, buildCalculated, brokenCalculated, formulaLabel, formulaName, formulaUses, dependents, circleProblem, renameInFormula,
+  serializeFormulas, deserializeFormulas,
+} from './calc.js'
 import { CountsPanel } from './counts.js'
 import { defaultBin } from './summary.js'
 import { mountCrossTable } from './crosstab.js'
@@ -33,7 +36,7 @@ import { openPalette } from './palette.js'
 import { readFile, OPEN_ACCEPT } from './import.js'
 import { unlockPayload, WrongPassword, subtleCrypto } from './crypto.js'
 import {
-  makeView, normalizeView, viewSignature, parseSaved, serializeSaved, describeView, viewToR, viewWithout, specFromView,
+  makeView, normalizeView, viewSignature, parseSaved, serializeSaved, describeView, viewToR, viewWithout, specFromView, specToView,
 } from './views.js'
 
 const DEFAULT_VISIBLE = 10
@@ -441,6 +444,7 @@ function mountInstance(el, x, ctx = {}) {
     // values are worked out when first needed (calc.js).
     const markers = new Map()
     const calcs = new Map()
+    let working = 0 // formulas being worked out again after what they use changed
     const ownNames = () => ds.fields.map((f) => f.name)
     const addedNames = () => Array.from(calcs.keys()).concat(Array.from(markers.keys()))
     const fieldNames = () => ownNames().concat(addedNames())
@@ -1396,16 +1400,19 @@ function mountInstance(el, x, ctx = {}) {
       return cols
     }
 
+    // Formulas and WHERE find a column whatever its case, so a new name that
+    // differs from another only in case would be ambiguous.
     const nameProblem = (name, except = null) => {
       if (!name) return 'Enter a column name.'
-      if (name !== except && fieldNames().includes(name)) return `There is already a column called '${name}'.`
-      return null
+      if (name === except) return null
+      const taken = fieldNames().find((x) => x !== except && x.toLowerCase() === name.toLowerCase())
+      return taken === undefined ? null : `There is already a column called '${taken}'.`
     }
     const uniqueName = (base) => {
-      const names = new Set(fieldNames())
-      if (!names.has(base)) return base
+      const names = new Set(fieldNames().map((x) => x.toLowerCase()))
+      if (!names.has(base.toLowerCase())) return base
       let k = 2
-      while (names.has(`${base}_${k}`)) k++
+      while (names.has(`${base}_${k}`.toLowerCase())) k++
       return `${base}_${k}`
     }
     let marksVer = 0
@@ -1419,18 +1426,21 @@ function mountInstance(el, x, ctx = {}) {
       counts.refreshFields()
       await setSelected(picker.selected())
       saveMarksSoon()
+      await recalculate(needing([name]))
       return col
     }
-    // After marks change: repaint the header, stats, chart and rows, and
-    // re-run a WHERE query that uses the marker.
+    // After marks change: repaint the header, stats, chart and rows, work out
+    // the formulas that use them, and re-run a WHERE query that needs either.
     const afterMarks = async (col) => {
       marksVer++
       picker.updateStats(col, true)
       grid.refreshColumn(col.name)
       saveMarksSoon()
+      const lost = await recalculate(needing([col.name]))
       if (state.queryCols.includes(col.name) && queryInput.value.trim()) await runQuery()
       else recompute(false)
       picker.setChart(col.name, chartFor(col))
+      return lost
     }
     const reselect = async () => {
       await setSelected(picker.selected())
@@ -1438,6 +1448,8 @@ function mountInstance(el, x, ctx = {}) {
     }
     // Rename or delete a column added here, marked or calculated.
     const renameAdded = async (from, to) => {
+      const before = fieldNames()
+      const users = Array.from(calcs.values()).filter((c) => formulaUses(c.text, before).includes(from))
       if (markers.has(from)) {
         marksVer++
         const col = markers.get(from)
@@ -1454,6 +1466,17 @@ function mountInstance(el, x, ctx = {}) {
           delete c.col._groups // these spell out conditions with its name
         }
         calcs.set(to, c)
+        saveCalcsSoon()
+      }
+      // Formulas follow the new name; their values are the same.
+      for (const c of users) {
+        c.text = renameInFormula(c.text, from, to, before, fieldNames())
+        if (c.busy) c.work = null
+        else if (c.col) {
+          c.col.formula = c.text
+          c.col.label = formulaLabel(c.text)
+        }
+        picker.setLabel(c.name, formulaLabel(c.text))
         saveCalcsSoon()
       }
       const spec = state.specs.get(from)
@@ -1474,8 +1497,10 @@ function mountInstance(el, x, ctx = {}) {
       if (ctx.onRename) ctx.onRename(from, to)
       grid.widths.delete(from)
       await reselect()
+      await recalculate(needing([to]).filter((name) => calcs.get(name).col?.error))
     }
     const deleteAdded = async (name) => {
+      const users = needing([name]).filter((x) => x !== name)
       if (markers.has(name)) {
         marksVer++
         markers.delete(name)
@@ -1489,6 +1514,7 @@ function mountInstance(el, x, ctx = {}) {
       picker.removeField(name)
       counts.refreshFields()
       await reselect()
+      await recalculate(users)
     }
 
     // ---- calculated columns (calc.js) -----------------------------------
@@ -1509,13 +1535,23 @@ function mountInstance(el, x, ctx = {}) {
     const addCalcs = (defs) => {
       for (const d of defs) {
         if (calcs.has(d.name)) continue
-        calcs.set(d.name, { ...d, col: null, work: null })
+        calcs.set(d.name, { ...d, col: null, work: null, busy: false })
         picker.addField(calcField(d), false)
       }
     }
+    // Which columns each formula uses, and the calculated columns that need any of `names`.
+    const formulaMap = () => {
+      const names = fieldNames()
+      return new Map(Array.from(calcs.values(), (c) => [c.name, formulaUses(c.text, names)]))
+    }
+    const needing = (names) => dependents(names, formulaMap())
     // Reads the columns a formula needs, then works it out for some rows or all.
-    const calculate = async (name, text, rows = null) => {
-      const read = readFormula(text, ownNames(), addedNames())
+    // `self` is the calculated column it is for, once there is one.
+    const calculate = async (name, text, { self = null, rows = null } = {}) => {
+      const read = readFormula(text, fieldNames())
+      // Waiting for a column that waits for this one would never end.
+      const circle = self === null ? null : circleProblem(self, read.names, formulaMap())
+      if (circle) throw new QueryError(circle)
       const used = new Map()
       for (const need of read.names) used.set(need, await decode(need))
       return buildCalculated(name, text, read, (need) => used.get(need), ds.n, { digits: x.digits || 7, rows })
@@ -1523,48 +1559,90 @@ function mountInstance(el, x, ctx = {}) {
     const workOut = (c) => {
       if (!c.work) {
         const { text } = c
-        c.work = calculate(c.name, text)
+        c.busy = true
+        const work = calculate(c.name, text, { self: c.name })
           .catch((err) => brokenCalculated(c.name, text, ds.n, String((err && (err.short || err.message)) || err)))
           .then((col) => {
-            // Edited meanwhile: the newer formula's column is the one to keep.
-            if (c.text !== text) return workOut(c)
+            // Changed meanwhile, or a column it uses was: the newer values are the ones to keep.
+            if (c.work !== work) return workOut(c)
             col.name = c.name
+            const old = c.col
             c.col = col
             c.tag = typeTag(col)
+            c.busy = false
+            if (old) replaceCol(old, col)
             return col
           })
+        c.work = work
       }
       return c.work
     }
+    // New values for a calculated column: its filter goes by the same text, or
+    // is taken off when it no longer means anything.
+    const lostFilters = new Set()
+    const replaceCol = (old, col) => {
+      state.cols = state.cols.map((c) => (c === old ? col : c))
+      const spec = state.specs.get(col.name)
+      if (!spec) return
+      const now = old.type === col.type ? specFromView(specToView(spec, old), col, emptySpec) : null
+      if (now && !(spec.codes && spec.codes.size && !now.codes.size)) {
+        state.specs.set(col.name, now)
+        return
+      }
+      if (hasFilter(old, spec)) lostFilters.add(col.name)
+      state.specs.delete(col.name)
+    }
+    /**
+     * Works these calculated columns out again, after what they use changed.
+     * @returns {Promise<string[]>} the columns whose filter had to be taken off
+     */
+    const recalculate = async (names) => {
+      const list = names.map((name) => calcs.get(name)).filter((c) => c && (c.col || c.work))
+      if (!list.length) return []
+      working++
+      try {
+        for (const c of list) c.work = null
+        for (const c of list) {
+          await workOut(c)
+          if (calcs.get(c.name) !== c) continue // deleted meanwhile
+          picker.updateStats(c.col, true)
+          picker.setChart(c.name, c.col.error ? '' : chartFor(c.col))
+        }
+        const lost = Array.from(lostFilters)
+        lostFilters.clear()
+        counts.refreshFields()
+        await setSelected(picker.selected())
+        if (list.some((c) => state.queryCols.includes(c.name)) && queryInput.value.trim()) await runQuery()
+        return lost
+      } finally {
+        working--
+      }
+    }
+    const lostNote = (lost) => (!lost.length ? ''
+      : ` The filter on ${lost.map((name) => `'${name}'`).join(', ')} was taken off, because its values changed.`)
     /** Add a calculated column, or give one a new name or formula. The formula has been checked. */
     const saveCalc = async (from, name, text) => {
       if (from && from !== name) await renameAdded(from, name)
       let c = calcs.get(name)
-      let lost = false
+      let lost = []
       if (!c) {
-        c = { name, text, tag: '', col: null, work: null }
+        c = { name, text, tag: '', col: null, work: null, busy: false }
         calcs.set(name, c)
         await workOut(c)
         picker.addField(calcField(c))
+        picker.updateStats(c.col, true)
+        picker.setChart(name, c.col.error ? '' : chartFor(c.col))
+        await setSelected(picker.selected())
+        // A formula left without a column of this name has one again.
+        await recalculate(needing([name]))
       } else if (c.text !== text) {
-        const before = c.col ? c.col.type : null
-        Object.assign(c, { text, col: null, work: null })
-        await workOut(c)
-        // A filter on the old values means nothing for values of another kind.
-        const spec = state.specs.get(name)
-        if (spec && (before !== c.col.type || c.col.type === 'category')) {
-          lost = hasFilter(c.col, spec)
-          state.specs.delete(name)
-        }
+        c.text = text
+        await decode(name)
         picker.setLabel(name, formulaLabel(text))
         grid.widths.delete(name)
+        lost = await recalculate([name].concat(needing([name])))
       }
-      picker.updateStats(c.col, true)
-      picker.setChart(name, c.col.error ? '' : chartFor(c.col))
       counts.refreshFields()
-      const rerun = state.queryCols.includes(name) && queryInput.value.trim()
-      await setSelected(picker.selected())
-      if (rerun) await runQuery()
       saveCalcsSoon()
       return { col: c.col, lost }
     }
@@ -1572,11 +1650,45 @@ function mountInstance(el, x, ctx = {}) {
     const calcActions = (name) => h('div', { class: 'pqv-calc-acts' },
       h('code', { text: formulaLabel(calcs.get(name).text) }),
       h('button', { class: 'pqv-link', type: 'button', text: 'Edit formula', onclick: () => openCalcPanel(name) }),
-      h('button', { class: 'pqv-link pqv-danger', type: 'button', text: 'Delete', onclick: () => removeCalc(name) }))
+      deleteCalc(name, 'Delete'))
     const removeCalc = async (name) => {
       grid.closePop()
       await deleteAdded(name)
       flash(`Deleted '${name}'. Undo brings it back.`)
+    }
+    /** Says which formulas stop working without a column, or '' when none do. */
+    const usedBy = (name) => {
+      const users = needing([name]).filter((x) => x !== name)
+      if (!users.length) return ''
+      const some = users.slice(0, 3).map((x) => `'${x}'`)
+      if (users.length > 3) some.push(`${users.length - 3} more`)
+      const list = some.length > 1 ? `${some.slice(0, -1).join(', ')} and ${some.at(-1)}` : some[0]
+      return `${list} ${users.length > 1 ? 'need' : 'needs'} it and will stop working. `
+    }
+    // Deletes at once, as undo brings it back, unless other formulas need the column.
+    const deleteCalc = (name, text) => {
+      const ask = h('span', { class: 'pqv-mark-confirm', role: 'alert', hidden: true })
+      const btn = h('button', {
+        class: 'pqv-link pqv-danger', type: 'button', text,
+        onclick: () => {
+          const warning = usedBy(name)
+          if (!warning) return removeCalc(name)
+          const go = h('button', { class: 'pqv-link pqv-danger', type: 'button', text: 'Delete anyway', onclick: () => removeCalc(name) })
+          ask.replaceChildren(h('span', { text: warning }), go, h('button', {
+            class: 'pqv-link', type: 'button', text: 'Keep',
+            onclick: () => {
+              ask.hidden = true
+              ask.replaceChildren()
+              btn.hidden = false
+              btn.focus()
+            },
+          }))
+          btn.hidden = true
+          ask.hidden = false
+          go.focus()
+        },
+      })
+      return h('span', { class: 'pqv-calc-delete' }, btn, ask)
     }
 
     let calcDraft = null // a new column typed but not added, for when the panel is opened again
@@ -1588,11 +1700,16 @@ function mountInstance(el, x, ctx = {}) {
         spellcheck: 'false', autocomplete: 'off', autocapitalize: 'off',
       })
       formula.value = now.text
+      // Not itself, nor a column worked out from it.
+      const barred = editing ? [editing].concat(needing([editing])) : []
+      const added = addedNames().filter((f) => !barred.includes(f))
+      const option = (f) => h('option', { value: f, text: f })
       const insert = h('select', { class: 'pqv-input', 'aria-label': 'Insert a column' },
-        h('option', { value: '', text: 'Insert a column…' }), ownNames().map((f) => h('option', { value: f, text: f })))
+        h('option', { value: '', text: 'Insert a column…' }), ownNames().map(option),
+        added.length ? h('optgroup', { label: 'Added here' }, added.map(option)) : null)
       insert.addEventListener('change', () => {
         if (!insert.value) return
-        formula.setRangeText(formulaName(insert.value, ownNames()), formula.selectionStart, formula.selectionEnd, 'end')
+        formula.setRangeText(formulaName(insert.value, fieldNames()), formula.selectionStart, formula.selectionEnd, 'end')
         insert.value = ''
         formula.focus()
         changed()
@@ -1621,8 +1738,8 @@ function mountInstance(el, x, ctx = {}) {
         const rows = state.view.length ? state.view.slice(0, 5) : Uint32Array.from({ length: Math.min(5, ds.n) }, (_, i) => i)
         let read
         try {
-          read = readFormula(text, ownNames(), addedNames())
-          col = await calculate(name.value.trim() || 'new', text, rows)
+          read = readFormula(text, fieldNames())
+          col = await calculate(name.value.trim() || 'new', text, { self: editing, rows })
         } catch (err) {
           if (mine !== token) return false
           preview.textContent = ''
@@ -1653,7 +1770,7 @@ function mountInstance(el, x, ctx = {}) {
         const { lost } = await saveCalc(editing, to, formula.value.trim())
         if (!editing) calcDraft = null
         grid.closePop()
-        flash(`${editing ? 'Saved' : 'Added'} '${to}'.${lost ? ' Its filter was taken off, because its values changed.' : ''}`)
+        flash(`${editing ? 'Saved' : 'Added'} '${to}'.${lostNote(lost)}`)
       }
       for (const box of [name, formula]) {
         box.addEventListener('input', changed)
@@ -1674,7 +1791,7 @@ function mountInstance(el, x, ctx = {}) {
           msg,
           preview,
           h('div', { class: 'pqv-mark-actions' }, saveBtn,
-            editing ? h('button', { class: 'pqv-link pqv-danger', type: 'button', text: 'Delete column', onclick: () => removeCalc(editing) }) : null),
+            editing ? deleteCalc(editing, 'Delete column') : null),
           h('details', { class: 'pqv-calc-help' },
             h('summary', { text: 'What a formula can use' }),
             h('ul', null,
@@ -1687,6 +1804,7 @@ function mountInstance(el, x, ctx = {}) {
         h('p', {
           class: 'pqv-opt-note',
           text: 'With + - * / a missing value gives a missing result. SUM, MEAN, MIN and MAX skip missing values. ' +
+            (markers.size ? 'Marks that are numbers can be used as numbers. ' : '') +
             `Formulas are ${kept}; Export includes the column.`,
         }))
       // The button in the list, or the toolbar's when the list is closed.
@@ -1745,9 +1863,9 @@ function mountInstance(el, x, ctx = {}) {
         if (!clear) lastValue = v
         const rows = state.view
         const changed = setMarks(col, rows, clear ? null : v)
-        await afterMarks(col)
+        const lost = await afterMarks(col)
         const verb = clear ? `Cleared '${col.name}' on` : `Marked '${col.name}' = '${v}' on`
-        openMarkPanel(`${verb} ${rows.length.toLocaleString()} rows (${changed.toLocaleString()} changed).`)
+        openMarkPanel(`${verb} ${rows.length.toLocaleString()} rows (${changed.toLocaleString()} changed).${lostNote(lost)}`)
       }
       const markRowsBtn = h('button', {
         class: 'pqv-btn pqv-primary', type: 'button', text: `Mark ${n.toLocaleString()} filtered rows`,
@@ -1789,7 +1907,7 @@ function mountInstance(el, x, ctx = {}) {
           confirmBox.hidden = false
           confirmBox.textContent = ''
           confirmBox.append(
-            h('span', { text: `Delete '${select.value}' and its marks? ` }),
+            h('span', { text: `Delete '${select.value}' and its marks? ${usedBy(select.value)}` }),
             h('button', {
               class: 'pqv-link pqv-danger', type: 'button', text: 'Delete',
               onclick: async () => {
@@ -1859,7 +1977,8 @@ function mountInstance(el, x, ctx = {}) {
         setMarks(col, [row], v)
         if (v !== null) lastValue = v
         lastMarker = col.name
-        await afterMarks(col)
+        const lost = await afterMarks(col)
+        if (lost.length) flash(lostNote(lost).trim())
       }
       const choices = h('div', { class: 'pqv-cellmark-values' })
       const values = usedValues(col)
@@ -2118,6 +2237,7 @@ function mountInstance(el, x, ctx = {}) {
     }
     const record = () => {
       if (history.busy || !history.current) return
+      if (working) return recordSoon() // the filters are about to fit the new values
       const snap = takeSnapshot()
       if (snap.sig === history.current.sig) return
       history.past.push(history.current)
@@ -2133,6 +2253,16 @@ function mountInstance(el, x, ctx = {}) {
         grid.closePop()
         // Calculated columns that were not there, or had another formula.
         const formulas = new Map(snap.calcs.map((c) => [c.name, c.text]))
+        const same = snap.calcs.length === calcs.size && snap.calcs.every((c) => calcs.get(c.name)?.text === c.text)
+        if (!same || snap.marks.ver !== marksVer) {
+          // Formulas that use a column added here are worked out afresh; the
+          // filters below belong to the values they had then.
+          const added = new Set(addedNames())
+          const uses = formulaMap()
+          for (const c of calcs.values()) {
+            if (c.col?.error || uses.get(c.name).some((name) => added.has(name))) Object.assign(c, { col: null, work: null })
+          }
+        }
         for (const c of Array.from(calcs.values())) {
           if (formulas.get(c.name) === c.text) continue
           calcs.delete(c.name)
@@ -2209,6 +2339,7 @@ function mountInstance(el, x, ctx = {}) {
       await runQuery()
     }
     const stepHistory = async (back) => {
+      while (working) await new Promise((done) => setTimeout(done, 20))
       if (history.busy) return
       recordSoon.cancel()
       record()
@@ -2297,7 +2428,7 @@ function mountInstance(el, x, ctx = {}) {
     api.forgetSaved = async () => {
       grid.closePop()
       resetLook()
-      for (const name of addedNames()) await deleteAdded(name)
+      for (const name of Array.from(calcs.keys()).reverse().concat(Array.from(markers.keys()))) await deleteAdded(name)
       calcDraft = null
       saveMarksSoon.cancel()
       saveMarks()

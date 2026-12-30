@@ -1,7 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { buildColumn, cellText, typeTag } from '../src/store.js'
-import { readFormula, buildCalculated, brokenCalculated, formulaName, serializeFormulas, deserializeFormulas } from '../src/calc.js'
+import {
+  readFormula, buildCalculated, brokenCalculated, formulaName, formulaUses, dependents, circleProblem, renameInFormula,
+  serializeFormulas, deserializeFormulas,
+} from '../src/calc.js'
+import { makeMarker, setMarks } from '../src/markers.js'
 import { compileQuery, parseQuery } from '../src/query.js'
 
 const day = (...d) => d.map((x) => (x === null ? null : Date.UTC(2024, 2, x)))
@@ -18,7 +22,7 @@ const cols = {
   'odd name': buildColumn('odd name', [1, 2, 3, 4]),
 }
 const names = Object.keys(cols)
-const calc = (text, opts) => buildCalculated('new', text, readFormula(text, names, ['mark']), (name) => cols[name], 4, opts)
+const calc = (text, opts) => buildCalculated('new', text, readFormula(text, names), (name) => cols[name], 4, opts)
 const texts = (text) => { const col = calc(text); return Array.from({ length: 4 }, (_, i) => cellText(col, i)) }
 const fails = (text, want) => assert.throws(() => calc(text), (err) => { assert.match(err.short, want); return true })
 
@@ -111,11 +115,71 @@ test('what is wrong with a formula is said plainly', () => {
   fails('  ', /^Type a formula$/)
   fails('a +', /^Unexpected end of formula$/)
   fails('nope * 2', /^Unknown column 'nope'$/)
-  fails('mark', /'mark' was added here; a formula can only use the file's own columns/)
   fails('AVG(a, b)', /^Unknown function AVG\(\)$/)
   fails('toString(a)', /^Unknown function toString\(\)$/)
   fails('region * 2', /'\*' needs numbers, but 'region' is text/)
   fails('NULL', /only missing ones/)
+})
+
+test('marks are text, and count as numbers where a number is wanted', () => {
+  const rating = makeMarker('rating', 4)
+  setMarks(rating, [0], '10')
+  setMarks(rating, [1], ' 2.5 ')
+  setMarks(rating, [2], 'unsure')
+  const all = { ...cols, rating }
+  const run = (text, at = all) => {
+    const col = buildCalculated('new', text, readFormula(text, Object.keys(at)), (name) => at[name], 4)
+    return Array.from({ length: 4 }, (_, i) => cellText(col, i))
+  }
+  assert.deepEqual(run('rating * 2'), ['20', '5', null, null])
+  assert.deepEqual(run('MEAN(rating, a)'), ['5.5', '2.25', null, '-4'])
+  assert.deepEqual(run('MAX(rating, 3)'), ['10', '3', '3', '3'])
+  assert.deepEqual(run('rating >= 9'), ['TRUE', 'FALSE', null, null], 'by size, not as text')
+  assert.deepEqual(run('9 <= rating'), ['TRUE', 'FALSE', null, null])
+  assert.deepEqual(run('rating = 10'), ['TRUE', 'FALSE', 'FALSE', null])
+  assert.deepEqual(run("IF(rating = 'unsure', 'ask', 'fine')"), ['fine', 'fine', 'ask', null])
+  assert.deepEqual(run('UPPER(rating)'), ['10', ' 2.5 ', 'UNSURE', null])
+  // the WHERE query sees them the same way
+  const test1 = compileQuery(parseQuery('rating BETWEEN 2 AND 9').ast, () => rating)
+  assert.deepEqual([0, 1, 2, 3].map(test1), [0, 1, 2, 2])
+
+  const flag = makeMarker('flag', 4)
+  assert.deepEqual(run('SUM(flag, a)', { ...cols, flag }), ['1', '2', null, '-4'], 'nothing marked yet')
+  setMarks(flag, [0, 1], 'yes')
+  assert.throws(() => run('flag * 2', { ...cols, flag }), /'\*' needs numbers, but 'flag' is text/)
+})
+
+test('formulas that use one another', () => {
+  const list = ['a', 'b', 'x', 'y', 'z', 'odd name']
+  assert.deepEqual(formulaUses('X + a * "odd name" + a', list), ['x', 'a', 'odd name'])
+  assert.deepEqual([formulaUses('gone + a', list), formulaUses('a +', list)], [['a'], []])
+  const uses = new Map([['z', ['y']], ['y', ['x', 'b']], ['x', ['a']], ['w', ['b']]])
+  assert.deepEqual(dependents(['a'], uses), ['z', 'y', 'x'])
+  assert.deepEqual(dependents(['x'], uses), ['z', 'y'])
+  assert.deepEqual(dependents(['b'], uses), ['z', 'y', 'w'])
+  assert.deepEqual(dependents(['z'], uses), [])
+  assert.equal(circleProblem('x', ['a'], uses), null)
+  assert.equal(circleProblem('w', ['z'], uses), null)
+  assert.equal(circleProblem('x', ['x'], uses), "'x' cannot use itself")
+  assert.equal(circleProblem('x', ['a', 'z'], uses), "'x' cannot use 'z', which is worked out from 'x'")
+  // saved by hand or damaged: every column in the circle is told so, and one that only uses it is not
+  const ring = new Map([['p', ['q']], ['q', ['p']], ['r', ['q']]])
+  assert.deepEqual(dependents(['p'], ring), ['p', 'q', 'r'])
+  assert.deepEqual([...ring].map(([name, needs]) => circleProblem(name, needs, ring) !== null), [true, true, false])
+  // a column whose own formula is broken
+  const broken = brokenCalculated('x', 'gone', 4, 'no')
+  assert.throws(() => buildCalculated('y', 'x + 1', readFormula('x + 1', ['x']), () => broken, 4), /The formula of 'x' does not work/)
+})
+
+test('renaming a column changes the formulas that use it', () => {
+  const before = ['a', 'b', 'odd name', 'Mean']
+  const to = (text, from, name) => renameInFormula(text, from, name, before, before.map((x) => (x === from ? name : x)))
+  assert.equal(to('a + A * b / "a"', 'a', 'income'), 'income + income * b / income')
+  assert.equal(to("IF(a > 1, 'a', `b`)", 'a', 'my col'), "IF(\"my col\" > 1, 'a', `b`)")
+  assert.equal(to('MEAN(Mean, a)', 'Mean', 'avg'), 'MEAN(avg, a)', 'not the function')
+  assert.equal(to('"odd name"\n + 1', 'odd name', 'x"y'), '"x""y"\n + 1')
+  assert.equal(to('a +', 'a', 'z'), 'a +', 'one that cannot be read is left alone')
+  assert.equal(to('b', 'a', 'z'), 'b')
 })
 
 test('the column says where it came from, and a preview works out only its rows', () => {

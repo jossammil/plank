@@ -1210,6 +1210,10 @@ select.pqv-input {
   font-size: 12px;
 }
 
+.pqv-mark-confirm .pqv-link + .pqv-link {
+  margin-left: 10px;
+}
+
 .pqv-danger {
   color: var(--pqv-bad);
 }

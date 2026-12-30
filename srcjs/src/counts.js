@@ -7,6 +7,7 @@ import {
   BINS, STATS, defaultBin, groupKey, countGroups, sortGroups, groupCondition, excludeCondition,
   formatStat, statDecimals, groupTable,
 } from './summary.js'
+import { columnProblem } from './store.js'
 
 const PAGE = 300
 const MIN_COL = 40
@@ -310,7 +311,7 @@ export class CountsPanel {
     const bad = [colA, colB, colV].find((c) => c && c.error)
     if (bad) {
       this.result = null
-      this.render(`Column '${bad.name}' could not be decoded: ${bad.error}`)
+      this.render(columnProblem(bad))
       return
     }
     if (colV && !(colV.type === 'number' || colV.type === 'boolean')) colV = null
