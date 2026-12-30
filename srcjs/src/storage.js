@@ -1,4 +1,4 @@
-// Browser storage. Every key Plank keeps (preferences, marks, views) starts
+// Browser storage. Every key Plank keeps (preferences, marks, formulas, views) starts
 // with one prefix, "plank." unless the page embedding Plank picks another, so
 // apps that share a site (and so share localStorage) never read or clear each
 // other's settings. Storage can be unavailable (private windows, blocked site

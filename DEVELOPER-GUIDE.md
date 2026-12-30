@@ -254,7 +254,7 @@ the same function (`datasetFromColumns` in `load.js`).
 | `crypto.js` | Unlocking password files with WebCrypto |
 | **Rows: filter, query, sort** | |
 | `filters.js` | Column filters, global search, sorting → `computeView`; counts beside a checklist's values, under every filter but the column's own → `facetCounts` (pure functions) |
-| `query.js` | The WHERE language: tokenizer, parser, evaluator |
+| `query.js` | The WHERE language: tokenizer, parser, evaluator (`compileQuery` for conditions, `compileFormula` for a value per row) |
 | `sql.js` | Writes all filters as one WHERE condition ("See Query") |
 | `textsort.js` | Fast natural-order ranks for sorting text |
 | `rowsort.js` | The radix sort behind every long sort. Its loops are small functions on purpose: inside one long function, WebKit ran the decimal sort about six times slower. Time a change in the real page, several times, in both browsers |
@@ -269,6 +269,7 @@ the same function (`datasetFromColumns` in `load.js`).
 | `figures.js` | The summary row's figures: one number for a column over a view → `columnFigure`, and its text (pure functions). `grid.js` draws the row (`buildFoot`, `setFigure`); `index.js` works the figures out in short slices |
 | `detail.js` | The row panel |
 | `markers.js` | Marker columns (Mark) and how they are saved |
+| `calc.js` | Calculated columns: reads a formula, builds its column, saves formulas (pure functions). `index.js` keeps the list (`calcs`), works a column out when first needed (`workOut`) and draws the panel |
 | `views.js` | Saved views: build, compare, store, R code |
 | `appearance.js` | Themes, accent and text colours, font, size, spacing, controls top/bottom; the Appearance window |
 | `keys.js` | Shortcut table, help sheet, "is the user typing?" |
@@ -311,8 +312,8 @@ the same function (`datasetFromColumns` in `load.js`).
     `pickerWidth`, `countsHeight`, `detailWidth`, `naText`, `naCustom`,
     `searchRegex`
   - per data set (keyed by a **fingerprint** of the data, `markers.js`):
-    `plank.marks.<fp>` and `plank.views.<fp>`. Password files keep these
-    in memory only.
+    `plank.marks.<fp>`, `plank.calc.<fp>` (formulas, never values) and
+    `plank.views.<fp>`. Password files keep these in memory only.
   - `plank.migrated`: written once old `pqview.*` keys have been copied
     (only when there were any). Clearing keeps it.
 - **The embedding API** (`mount(el, x, opts)` in `index.js`, documented in

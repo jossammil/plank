@@ -1,3 +1,28 @@
+# plank 0.19.0
+
+* **Calculated columns.** **+ Calculated column**, at the top of the column
+  list or in the command palette, adds a column from a formula such as
+  `income / 1000` or `IF(age >= 65, 'Older', 'Younger')`. The first rows show
+  as you type, and mistakes are explained.
+* The new column, marked *fx*, sorts, filters, counts, cross-tabulates and
+  exports like any other. Open it in the column list to change its formula or
+  delete it; undo covers both.
+* Formulas are saved in the browser with your marks, for that data set only,
+  and kept in memory only for password-protected files. They use the file's
+  own columns, not marks or other calculated columns.
+* **New functions,** in formulas and in the WHERE query: `ROUND`, `SQRT`,
+  `LOG` (natural, or `LOG(x, 10)`), `IF(condition, a, b)`, and `SUM`, `MEAN`,
+  `MIN` and `MAX` across two or more columns, which skip missing values.
+* **Dates add and subtract in days:** `end - start`, `visit_date + 7`,
+  `visit_date - '2024-01-01'`. Other arithmetic on dates is now refused; it
+  used to work on milliseconds.
+* **Copy as R code** in Views leaves out marks and calculated columns, which
+  are not in your R data, with a comment saying what was left out.
+* Renaming a marker column keeps it pinned, and a WHERE query that used the
+  old name says so.
+* For pages that embed Plank: `getColumns()` gives each column a `calculated`
+  flag. `Plank.apiVersion` stays 1.
+
 # plank 0.18.0
 
 * **Cross-table.** The new **Cross-table** button in the Counts panel opens a

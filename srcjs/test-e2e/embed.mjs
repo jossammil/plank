@@ -169,6 +169,41 @@ check('the function onChange returns stops it', await p.evaluate(async (table) =
   return same
 }, TABLE), true)
 
+// ---- calculated columns, as an embedding page sees them ----------------------------
+{
+  const e = await p.evaluate(async (table) => {
+    const el = document.createElement('div')
+    el.className = 'box'
+    document.body.append(el)
+    const v = Plank.mount(el, {}, { storagePrefix: 'calctest.', allowOpen: false })
+    await v.openTable(table, { name: 'people' })
+    el.querySelector('.pqv-pcalc').click()
+    const panel = el.querySelector('.pqv-calcpanel')
+    const set = (sel, text) => { const box = panel.querySelector(sel); box.value = text; box.dispatchEvent(new Event('input')) }
+    set('input', 'double')
+    set('textarea', 'score * 2')
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+    await wait(400)
+    panel.querySelector('.pqv-primary').click()
+    await wait(900)
+    const out = {
+      columns: v.getColumns().map((c) => [c.name, c.type, c.marker, c.calculated]),
+      rows: v.getRows().rows,
+      keys: Object.keys(localStorage).filter((k) => k.includes('calc.')).map((k) => k.replace(/[0-9a-f]{8}$/, '#')),
+    }
+    await v.clearSaved({ confirm: false })
+    out.after = [v.getColumns().length, Object.keys(localStorage).filter((k) => k.startsWith('calctest.')).length]
+    v.destroy()
+    el.remove()
+    return out
+  }, TABLE)
+  check('getColumns says which columns were calculated', e.columns,
+    [['id', 'integer', false, false], ['name', 'text', false, false], ['score', 'number', false, false], ['double', 'integer', false, true]])
+  check('getRows gives their values', e.rows, [[1, 'ann', 2.5, 5], [2, 'bob', null, null], [3, 'cy', 4, 8]])
+  check('formulas are kept under the page\'s own prefix', e.keys, ['calctest.calc.#'])
+  check('clearSaved takes them away', e.after, [3, 0])
+}
+
 // ---- cross-tables in an embedded viewer ------------------------------------------
 {
   const e = await p.evaluate(async () => {

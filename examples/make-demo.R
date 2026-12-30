@@ -55,6 +55,8 @@ cross <- function(d, value) {
   })
 }
 older <- demo[demo$age >= 65 & !is.na(demo$age), ]
+# What calculated columns should hold: missing values, sum and a filtered count.
+calc_check <- function(v, over) list(missing = sum(is.na(v)), sum = sum(v, na.rm = TRUE), over = sum(v > over, na.rm = TRUE))
 
 # Row counts the viewer should reproduce for the same filters.
 expected <- list(
@@ -115,6 +117,15 @@ expected <- list(
   cross_median_income = cross(demo, function(d, row) stats::median(d$income, na.rm = TRUE)),
   cross_sum_income = cross(demo, function(d, row) sum(d$income, na.rm = TRUE)),
   cross_share_older = cross(older, function(d, row) 100 * nrow(d) / nrow(row)),
+
+  # calculated columns
+  calc_ratio = calc_check(demo$income / demo$age, 1000),
+  calc_row_mean = calc_check(rowMeans(cbind(demo$measure_01, demo$measure_02, demo$measure_03), na.rm = TRUE), 21),
+  calc_row_max = calc_check(pmax(demo$measure_01, demo$measure_02, demo$measure_03, na.rm = TRUE), 32),
+  calc_days = calc_check(as.numeric(demo$visit_date - as.Date("2022-01-01")), 500),
+  calc_log = calc_check(log(demo$income), 11),
+  calc_group = as.list(table(ifelse(is.na(demo$age), "NA", ifelse(demo$age >= 65, "Older", "Younger")))),
+  calc_group_income = as.list(tapply(demo$income, ifelse(demo$age >= 65, "Older", "Younger"), function(v) signif(mean(v, na.rm = TRUE), 7))),
 
   # exports of region == 'West' (first 10 columns), read back in R
   west_income_sum = sum(demo$income[demo$region == "West"], na.rm = TRUE),

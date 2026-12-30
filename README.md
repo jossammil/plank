@@ -213,6 +213,22 @@ plank(my_data, formats = list(income = list(decimals = 2, big_mark = TRUE)))
   - It is never part of a copy or an export.
   - `plank(df, summary = TRUE)` starts with it showing;
     `summary = c(income = "median")` chooses some of the figures.
+- **Calculated columns.** **+ Calculated column**, at the top of the column
+  list or in the command palette, adds a column worked out from the others.
+  - A formula uses the [WHERE language](#where-syntax): `income / 1000`,
+    `MEAN(q1, q2, q3)`, `visit_date - '2024-01-01'` (days), or
+    `IF(age >= 65, 'Older', 'Younger')`. A condition alone, such as
+    `age >= 65`, gives TRUE or FALSE.
+  - The first rows show as you type, beside the columns the formula uses.
+    Enter adds the column; Shift+Enter starts a new line.
+  - With `+ - * /` a missing value gives a missing result, and so does a
+    division by zero. `SUM`, `MEAN`, `MIN` and `MAX` skip missing values.
+  - The column is marked *fx* and works like any other in filters, sorting,
+    Counts, cross-tables and exports. Click it in the column list to edit its
+    formula or delete it; undo brings it back.
+  - Formulas are saved in the browser for that data set (kept only in memory
+    for password-protected files). They can use the file's own columns, not
+    marks or other calculated columns.
 - **Views.** **Views** saves the current columns and their order, filters,
   search, WHERE query, sort, Counts settings and summary row under a name, and
   switches back to any saved view. The button names the view in use, if any.
@@ -345,7 +361,9 @@ Single-letter keys work whenever the cursor is not in a text box.
 | Missing values | `income IS NULL`, `comment IS NOT NULL` |
 | Truth tests | `(age > 30) IS NOT TRUE` (false or unknown), `enrolled IS FALSE` |
 | Dates | `visit_date BETWEEN '2023-01' AND '2023-06'`, `updated_at = '2024-03-10'` (a date covers the whole period, in the column's time zone) |
-| Functions | `LOWER`, `UPPER`, `LENGTH`, `ABS`, `YEAR`, `MONTH`, `DAY` |
+| Functions | `LOWER`, `UPPER`, `LENGTH`, `ABS`, `ROUND(x, 2)`, `SQRT`, `LOG(x)` (natural), `LOG(x, 10)`, `YEAR`, `MONTH`, `DAY`, `IF(condition, a, b)` |
+| Across columns | `SUM(a, b)`, `MEAN`, `MIN`, `MAX`: two or more columns, row by row, skipping missing values |
+| Date arithmetic | `end - start` and `visit_date - '2024-01-01'` give days; `visit_date + 7` is a week later |
 | Logical columns | `enrolled AND NOT flagged` |
 | Odd column names | `"column with spaces" = 1` or `` `Sepal.Length` > 5 `` |
 
@@ -394,7 +412,7 @@ on a laptop with the 30-column demo table:
 - Date-times are shown in the column's time zone, to the millisecond.
 - The query bar filters rows; it has no `SELECT`, `GROUP BY` or aggregates
   (the Counts panel covers simple grouped counts and statistics).
-- Marks and saved views live in the browser that made them (keyed to the
+- Marks, calculated columns and saved views live in the browser that made them (keyed to the
   data); clearing site data removes them. Export the data to keep marks, and
   use **Copy as R code** to put a view into the report itself.
 - Excel sheets hold at most 1,048,575 rows; Excel has no NaN or infinity, so
@@ -415,7 +433,7 @@ const viewer = Plank.mount(element, { title: 'Results', theme: 'dark', minimal: 
 })
 await viewer.openTable({ columns: ['id', 'name'], rows: [[1, 'ann'], [2, 'bob']] }, { name: 'People' })
 await viewer.openFiles([file])   // CSV, TSV, .xlsx or parquet File objects, as tabs
-viewer.getColumns()              // [{ name, type, label, marker }], as shown
+viewer.getColumns()              // [{ name, type, label, marker, calculated }], as shown
 viewer.getView()                 // Uint32Array of 0-based row numbers, filtered and sorted
 viewer.getRows({ limit: 500 })   // { columns, types, rows, start, total }
 const stop = viewer.onChange((shown) => {}) // filters, sort, columns or tab changed
