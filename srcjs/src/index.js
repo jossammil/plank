@@ -18,6 +18,7 @@ import {
   makeMarker, setMarks, usedValues, serializeMarkers, deserializeMarkers, fingerprint,
 } from './markers.js'
 import { CountsPanel } from './counts.js'
+import { FIGURES, figureChoices, figureFor, figureLabel, figureShort, columnFigure, formatFigure } from './figures.js'
 import { RowDetail } from './detail.js'
 import {
   readAppearance, defaultAppearance, applyAppearance, appearancePanel, effectiveFont, rowHeight, APPEARANCE_KEYS,
@@ -191,7 +192,9 @@ function mountInstance(el, x, ctx = {}) {
   }
 
   const state = {
-    selected: [], cols: [], specs: new Map(), sort: [], pinned: [], formats: new Map(), view: new Uint32Array(0),
+    selected: [], cols: [], specs: new Map(), sort: [], pinned: [], formats: new Map(),
+    // the summary row's figures, where the reader chose one: column name -> 'median'
+    figures: new Map(), view: new Uint32Array(0),
     search: '', searchRegex: loadPref('searchRegex') === '1', searchInvert: false,
     queryMask: null, queryInvert: false, queryError: null, queryCols: [], queryText: '', computed: false,
   }
@@ -323,6 +326,10 @@ function mountInstance(el, x, ctx = {}) {
       class: 'pqv-btn', type: 'button', text: 'Counts', 'aria-pressed': 'false',
       title: 'Show or hide the Counts panel: filtered rows per value of one or two columns',
     })
+    const summaryBtn = h('button', {
+      class: 'pqv-btn pqv-summarybtn', type: 'button', 'aria-label': 'Summary', 'aria-pressed': 'false',
+      title: 'Show or hide the summary row: a figure for each column at the foot of the table, over the filtered rows',
+    }, h('span', { class: 'pqv-long', text: 'Summary' }), h('span', { class: 'pqv-short', text: 'Σ', 'aria-hidden': 'true' }))
     const viewsBtn = h('button', {
       class: 'pqv-btn pqv-viewsbtn', type: 'button', text: 'Views', 'aria-haspopup': 'dialog', 'aria-expanded': 'false',
       title: 'Save the columns, filters and sort as a named view, or switch to a saved one',
@@ -383,7 +390,7 @@ function mountInstance(el, x, ctx = {}) {
       clearBtn,
       // One group, so it wraps as a unit and stays at the right.
       h('div', { class: 'pqv-tright' },
-        h('div', { class: 'pqv-undo' }, undoBtn, redoBtn), countsBtn, markBtn, exportBtn,
+        h('div', { class: 'pqv-undo' }, undoBtn, redoBtn), countsBtn, summaryBtn, markBtn, exportBtn,
         h('div', { class: 'pqv-tsep', 'aria-hidden': 'true' }),
         viewsBtn))
 
@@ -464,6 +471,9 @@ function mountInstance(el, x, ctx = {}) {
       grid.setView(state.view, resetScroll)
       updateStatus()
       refreshChartsSoon()
+      // At once, unless the table is long enough for typing to feel it.
+      if (state.view.length * state.cols.length <= 2e6) refreshFigures()
+      else figuresSoon()
       popSoon()
       updateFullQuery()
       updateExportSize()
@@ -631,6 +641,7 @@ function mountInstance(el, x, ctx = {}) {
       onFormat: (name, fmt) => {
         if (fmt) state.formats.set(name, fmt)
         else state.formats.delete(name)
+        refreshFigures()
         countsSoon()
         viewLabelSoon()
         recordSoon()
@@ -639,8 +650,151 @@ function mountInstance(el, x, ctx = {}) {
       onCopy: (r, withHeader) => copyRange(r, withHeader),
       onOpenRow: (i) => openDetail(i),
       onCorner: () => setMinimal(!prefs.minimal),
+      onFigure: (col, anchor) => openFigure(col, anchor),
+      onFootMenu: (anchor) => openFootMenu(anchor),
     })
     api.grid = grid
+
+    // ---- summary row: one figure per column over the rows shown ---------------
+    // On or off is a choice of the reader's, remembered; an author can start it on.
+    prefs.summary = loadPref('summary') === null ? !!x.summary : loadPref('summary') === '1'
+    const figureOf = (col) => figureFor(col, state.figures.get(col.name))
+    const figureText = (col, stat, view = state.view) => {
+      const { value, valid } = columnFigure(col, view, stat)
+      return { text: formatFigure(col, stat, value, state.formats.get(col.name)), valid }
+    }
+    const paintFigure = (col) => {
+      const stat = figureOf(col)
+      if (stat === 'none') {
+        grid.setFigure(col.name, { short: '', text: '', title: `${col.name}: no figure\nClick to choose one` })
+        return
+      }
+      const { text, valid } = figureText(col, stat)
+      const rows = state.view.length
+      const label = figureLabel(col, stat)
+      const of = stat === 'missing' ? `of ${rows.toLocaleString()} rows` : `${valid.toLocaleString()} value${valid === 1 ? '' : 's'}` +
+        (valid < rows ? `, ${(rows - valid).toLocaleString()} missing` : '')
+      grid.setFigure(col.name, {
+        short: figureShort(col, stat),
+        // The seconds would not fit beside the label; the tooltip has them.
+        text: col.type === 'datetime' && (stat === 'min' || stat === 'max' || stat === 'median') ? text.slice(0, 16) : text,
+        title: `${col.name}, ${label[0].toLowerCase()}${label.slice(1)}: ${text} (${of})\nClick to choose another figure`,
+      })
+    }
+    // Worked out in short slices, as the charts are, so typing and scrolling
+    // stay smooth on long tables.
+    let figureToken = 0
+    const refreshFigures = () => {
+      const token = ++figureToken
+      figuresSoon.cancel()
+      if (!prefs.summary || !state.computed) return
+      const t0 = performance.now()
+      const cols = state.cols
+      let k = 0
+      const step = () => {
+        if (token !== figureToken || dead) return
+        const t = performance.now()
+        while (k < cols.length && performance.now() - t < 8) paintFigure(cols[k++])
+        if (k < cols.length) setTimeout(step, 0)
+        else timings.lastFigures = performance.now() - t0
+      }
+      step()
+    }
+    const figuresSoon = debounce(refreshFigures, 60)
+    const setSummary = (on, { save = true } = {}) => {
+      prefs.summary = !!on
+      setPressed(summaryBtn, prefs.summary)
+      if (save) savePref('summary', prefs.summary ? '1' : '0')
+      grid.setFoot(prefs.summary)
+      refreshFigures()
+      viewLabelSoon()
+    }
+    api.setSummary = setSummary
+    setPressed(summaryBtn, prefs.summary)
+    if (prefs.summary) grid.setFoot(true)
+    summaryBtn.addEventListener('click', () => setSummary(!prefs.summary))
+    // The usual figure is not kept as a choice.
+    const chooseFigure = (col, stat) => {
+      if (stat === figureFor(col)) state.figures.delete(col.name)
+      else state.figures.set(col.name, stat)
+      paintFigure(col)
+      viewLabelSoon()
+      recordSoon()
+    }
+    api.chooseFigure = (name, stat) => {
+      const col = peekCol(name)
+      if (col) chooseFigure(col, stat)
+    }
+    // Up and Down move through a popover's list of choices.
+    const arrowKeys = (list) => list.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+      e.preventDefault()
+      const items = Array.from(list.querySelectorAll('button'))
+      const k = items.indexOf(document.activeElement)
+      items[(k + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus()
+    })
+    const footPop = (anchor, title, list, foot) => {
+      arrowKeys(list)
+      const pop = h('div', { class: 'pqv-pop pqv-figpop', role: 'dialog', 'aria-label': title },
+        h('div', { class: 'pqv-pop-title', text: title }), list, foot)
+      grid.openPop(anchor, pop, list.querySelector('[aria-checked="true"]') || list.querySelector('button'), true)
+    }
+    const footRows = () => (state.view.length === ds.n ? 'Over every row.'
+      : `Over the ${state.view.length.toLocaleString()} row${state.view.length === 1 ? '' : 's'} shown.`)
+    // Every figure the column can show, worked out, to read or to choose from.
+    const openFigure = (col, anchor) => {
+      if (grid.pop && grid.pop.anchor === anchor) {
+        grid.closePop()
+        return
+      }
+      const now = figureOf(col)
+      const list = h('div', { class: 'pqv-figlist', role: 'menu' })
+      const values = []
+      for (const [stat, label] of figureChoices(col)) {
+        const val = h('span', { class: 'pqv-figitem-val' })
+        if (stat !== 'none') values.push([stat, val])
+        list.append(h('button', {
+          class: 'pqv-figitem', type: 'button', role: 'menuitemradio', 'aria-checked': String(stat === now), 'data-figure': stat,
+          onclick: () => {
+            grid.closePop()
+            chooseFigure(col, stat)
+            const btn = grid.figureButton(col.name)
+            if (btn) btn.focus({ preventScroll: true })
+          },
+        }, h('span', { text: label }), val))
+      }
+      const note = h('div', { class: 'pqv-pop-foot pqv-opt-note' })
+      const fill = () => {
+        for (const [stat, val] of values) val.textContent = figureText(col, stat).text
+        note.textContent = footRows()
+      }
+      fill()
+      footPop(anchor, col.name, list, note)
+      grid.pop.refresh = fill
+    }
+    const openFootMenu = (anchor) => {
+      if (grid.pop && grid.pop.anchor === anchor) {
+        grid.closePop()
+        return
+      }
+      const item = (text, onclick, disabled = false) => h('button', {
+        class: 'pqv-figitem', type: 'button', role: 'menuitem', disabled,
+        onclick: () => {
+          grid.closePop()
+          onclick()
+          grid.scroller.focus({ preventScroll: true })
+        },
+      }, h('span', { text }))
+      footPop(anchor, 'Summary row', h('div', { class: 'pqv-figlist', role: 'menu' },
+        item('Back to the usual figures', () => {
+          state.figures.clear()
+          refreshFigures()
+          viewLabelSoon()
+          recordSoon()
+        }, !state.figures.size),
+        item('Hide the summary row', () => setSummary(false))),
+      h('div', { class: 'pqv-pop-foot pqv-opt-note', text: `${footRows()} Click a figure to choose another. Copies and exports leave this row out.` }))
+    }
 
     // ---- minimal view: just the table ----------------------------------------
     // The reader's choice is saved; the embedding page's ({ save: false }) is not.
@@ -1247,6 +1401,10 @@ function mountInstance(el, x, ctx = {}) {
         state.specs.set(to, spec)
       }
       for (const s of state.sort) if (s.name === from) s.name = to
+      if (state.figures.has(from)) {
+        state.figures.set(to, state.figures.get(from))
+        state.figures.delete(from)
+      }
       picker.renameField(from, to)
       counts.renameField(from, to)
       grid.widths.delete(from)
@@ -1257,6 +1415,7 @@ function mountInstance(el, x, ctx = {}) {
       marksVer++
       markers.delete(name)
       state.specs.delete(name)
+      state.figures.delete(name)
       picker.removeField(name)
       counts.refreshFields()
       await reselect()
@@ -1663,11 +1822,12 @@ function mountInstance(el, x, ctx = {}) {
         sort: state.sort.map((x) => ({ ...x })),
         pinned: state.pinned.slice(),
         formats: Array.from(state.formats, ([n, f]) => [n, { ...f }]),
+        figures: Array.from(state.figures),
         marks: snapshotMarks(),
       }
       snap.sig = JSON.stringify([
         order, specs.map(([n, sp]) => [n, { ...sp, codes: sp.codes ? Array.from(sp.codes).sort((a, b) => a - b) : null }]),
-        snap.search, snap.searchRegex, snap.searchInvert, snap.query, snap.queryInvert, snap.sort, snap.pinned, snap.formats, snap.marks.ver,
+        snap.search, snap.searchRegex, snap.searchInvert, snap.query, snap.queryInvert, snap.sort, snap.pinned, snap.formats, snap.figures, snap.marks.ver,
       ])
       return snap
     }
@@ -1744,6 +1904,7 @@ function mountInstance(el, x, ctx = {}) {
       state.sort = t.sort.map((x) => ({ ...x }))
       state.pinned = (t.pinned || []).slice()
       if (t.formats) state.formats = new Map(t.formats.map(([n, f]) => [n, { ...f }]))
+      if (t.figures) state.figures = new Map(t.figures)
       state.search = t.search
       searchInput.value = t.search
       state.searchRegex = t.searchRegex
@@ -1867,16 +2028,22 @@ function mountInstance(el, x, ctx = {}) {
       pinned: state.pinned,
       formats: Array.from(state.formats),
       counts: counts.config(),
+      summary: prefs.summary ? Object.fromEntries(state.figures) : null,
     })
     let activeView = null
-    // A view that sets the Counts panel matches only when the panel counts by
-    // the same columns.
+    // A view that sets the Counts panel or the summary row matches only when
+    // the panel counts by the same columns, and the row shows the same figures.
     const countsKey = (c) => (c ? c.by.join('\u0000') : null)
+    const summaryKey = (s) => (s ? JSON.stringify(Object.entries(s).filter(([name, stat]) => {
+      const col = peekCol(name)
+      return !col || stat !== figureFor(col)
+    }).sort()) : null)
     updateViewLabel = () => {
       const cur = currentView()
       const sig = viewSignature(cur)
       const match = authorViews.concat(savedViews).find((v) => viewSignature(resolveView(v)) === sig &&
-        (!v.counts || countsKey(v.counts) === countsKey(cur.counts)))
+        (!v.counts || countsKey(v.counts) === countsKey(cur.counts)) &&
+        (!v.summary || summaryKey(v.summary) === summaryKey(cur.summary)))
       activeView = match ? match.name : null
       viewsBtn.textContent = match ? `View: ${match.name}` : 'Views'
       viewsBtn.classList.toggle('pqv-on', !!match)
@@ -1899,6 +2066,7 @@ function mountInstance(el, x, ctx = {}) {
           sort: v.sort,
           pinned: v.pinned,
           formats: v.formats,
+          figures: v.summary ? Object.entries(v.summary) : null,
           search: v.search,
           searchRegex: v.searchRegex,
           searchInvert: v.searchInvert,
@@ -1910,6 +2078,7 @@ function mountInstance(el, x, ctx = {}) {
           counts.setConfig(v.counts)
           setCountsOpen(true)
         }
+        if (v.summary) setSummary(true, { save: false })
       } finally {
         recordSoon.cancel()
         history.busy = false
@@ -2061,7 +2230,7 @@ function mountInstance(el, x, ctx = {}) {
         msg,
         list,
         h('div', { class: 'pqv-pop-foot pqv-views-foot' }, rBtn,
-          h('span', { class: 'pqv-opt-note', text: 'A view keeps columns, filters, search, WHERE, sort and counts. Marks are not part of views.' })))
+          h('span', { class: 'pqv-opt-note', text: 'A view keeps columns, filters, search, WHERE, sort, counts and the summary row. Marks are not part of views.' })))
       grid.openPop(viewsBtn, pop, nameInput)
     }
     api.openViewsPanel = openViewsPanel
@@ -2246,6 +2415,7 @@ function mountInstance(el, x, ctx = {}) {
       add(prefs.full ? 'Hide See Query' : 'See Query: every filter as one query', () => fullBtn.click())
       add('Find a column in the column list', () => doShortcut('columns'), 'C')
       add(counts.open ? 'Close the Counts panel' : 'Counts panel', () => doShortcut('counts'), 'K')
+      add(prefs.summary ? 'Hide the summary row' : 'Summary row: a figure for each column', () => doShortcut('summary'), 'S')
       add('Mark the filtered rows…', () => markBtn.click())
       add('Views…', () => doShortcut('views'), 'V')
       add('Appearance…', () => doShortcut('appearance'), 'A')
@@ -2331,6 +2501,8 @@ function mountInstance(el, x, ctx = {}) {
           leaveMinimal()
           countsBtn.click()
           break
+        // Part of the table, so it works in the minimal view too.
+        case 'summary': setSummary(!prefs.summary); break
         case 'export': exportBtn.click(); break
         case 'views': viewsBtn.click(); break
         case 'appearance': lookBtn.click(); break
@@ -2376,7 +2548,7 @@ function mountInstance(el, x, ctx = {}) {
       if (palette) palette.close(false)
     }
     // Buttons name their key in the tooltip.
-    for (const [btn, name] of [[exportBtn, 'export'], [viewsBtn, 'views'], [countsBtn, 'counts'], [lookBtn, 'appearance'], [queryBtn, 'where']]) {
+    for (const [btn, name] of [[exportBtn, 'export'], [viewsBtn, 'views'], [countsBtn, 'counts'], [summaryBtn, 'summary'], [lookBtn, 'appearance'], [queryBtn, 'where']]) {
       btn.title = `${btn.title} (${keyHint(name)})`
     }
 
@@ -2386,6 +2558,10 @@ function mountInstance(el, x, ctx = {}) {
     picker.setSelected(initial.filter(hasCol))
     state.pinned = [].concat(x.pin || []).filter(hasCol)
     for (const [name, f] of startFormats) state.formats.set(name, { ...f })
+    // summary = TRUE is the usual figures; a list names some columns' figures.
+    if (x.summary && typeof x.summary === 'object') {
+      for (const [name, stat] of Object.entries(x.summary)) if (hasCol(name) && FIGURES.has(stat)) state.figures.set(name, stat)
+    }
     state.sort = [].concat(x.sort || [])
       .filter((s) => s && typeof s.name === 'string' && hasCol(s.name))
       .map((s) => ({ name: s.name, dir: s.dir === 'desc' ? 'desc' : 'asc' }))
@@ -2438,7 +2614,7 @@ function isStandalone(el) {
 const tabLabel = (name) => (name.length > 28 ? name.slice(0, 26) + '…' : name)
 
 // Display options a tab opened in the browser takes from the payload.
-const TAB_OPTIONS = ['digits', 'theme', 'font', 'controls', 'minimal', 'top_offset']
+const TAB_OPTIONS = ['digits', 'theme', 'font', 'controls', 'minimal', 'summary', 'top_offset']
 
 /**
  * The widget: one viewer per open dataset, shown as tabs once there is more
@@ -2450,7 +2626,7 @@ const TAB_OPTIONS = ['digits', 'theme', 'font', 'controls', 'minimal', 'top_offs
  * Plank"). `x` holds the author's starting choices, which the reader's saved
  * choices replace; `opts` is for a page that embeds Plank.
  * @param {HTMLElement} el the htmlwidget element, or any element to fill
- * @param {object} [x] payload from R (or { title, theme, font, controls, minimal, digits })
+ * @param {object} [x] payload from R (or { title, theme, font, controls, minimal, summary, digits })
  * @param {object} [opts] { storagePrefix: 'plank.', remember: true, allowOpen: true }
  * @returns {object} the viewer handle: { ready, openFiles, openTable, getView, getColumns, getRows,
  *   onChange, setTheme, setMinimal, tabs, active, activate, closeTab, clearSaved, destroy }

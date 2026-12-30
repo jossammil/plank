@@ -27,6 +27,21 @@ cat(sprintf(
   as.numeric(difftime(Sys.time(), t0, units = "secs"))
 ))
 
+# The summary row's figures, missing values left out.
+figures <- function(d) list(
+  income = list(
+    mean = mean(d$income, na.rm = TRUE), median = stats::median(d$income, na.rm = TRUE),
+    sum = sum(d$income, na.rm = TRUE), min = min(d$income, na.rm = TRUE), max = max(d$income, na.rm = TRUE),
+    missing = sum(is.na(d$income)), distinct = length(unique(d$income[!is.na(d$income)]))
+  ),
+  age = list(mean = mean(d$age, na.rm = TRUE), median = stats::median(d$age, na.rm = TRUE)),
+  enrolled = list(mean = 100 * mean(d$enrolled, na.rm = TRUE), sum = sum(d$enrolled, na.rm = TRUE), missing = sum(is.na(d$enrolled))),
+  state = list(distinct = length(unique(d$state))),
+  comment = list(distinct = length(unique(d$comment[!is.na(d$comment)])), missing = sum(is.na(d$comment))),
+  visit_date = list(min = format(min(d$visit_date, na.rm = TRUE)), max = format(max(d$visit_date, na.rm = TRUE))),
+  updated_at = list(min = format(min(d$updated_at), "%Y-%m-%d %H:%M:%S"), max = format(max(d$updated_at), "%Y-%m-%d %H:%M:%S"))
+)
+
 # Row counts the viewer should reproduce for the same filters.
 expected <- list(
   total = n,
@@ -75,6 +90,10 @@ expected <- list(
   facet_region_west_young = as.list(table(demo$region[demo$age <= 30 & !is.na(demo$age)])),
   facet_state_or = as.list(table(demo$state[(demo$age >= 61 | demo$income >= 100000) %in% TRUE])),
   facet_age_na_west = sum(is.na(demo$age[demo$region == "West"])),
+
+  # the summary row, over every row and over one state's older people
+  figures_all = figures(demo),
+  figures_alabama_old = figures(demo[demo$state == "Alabama" & demo$age >= 65 & !is.na(demo$age), ]),
 
   # exports of region == 'West' (first 10 columns), read back in R
   west_income_sum = sum(demo$income[demo$region == "West"], na.rm = TRUE),

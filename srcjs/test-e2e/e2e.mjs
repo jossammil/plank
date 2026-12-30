@@ -101,6 +101,14 @@ const option = async (colName, value) => {
   await page.locator(`.pqv-opts input[value="${value}"]`).check()
   await page.keyboard.press('Escape')
 }
+// Deletes a saved view from the Views window.
+const deleteView = async (name) => {
+  await page.locator('.pqv-toolbar .pqv-viewsbtn').click()
+  const row = page.locator('.pqv-viewspanel .pqv-view').filter({ has: page.locator('.pqv-view-name', { hasText: new RegExp(`^${name}$`) }) })
+  await row.locator('.pqv-link', { hasText: 'Delete' }).click()
+  await row.locator('.pqv-link.pqv-danger', { hasText: 'Delete' }).click()
+  await page.keyboard.press('Escape')
+}
 const query = async (text) => {
   await page.locator('.pqv-query-input').fill(text)
   await page.locator('.pqv-query-input').press('Enter')
@@ -234,6 +242,192 @@ await clear()
   await settle()
   check('state counts under two OR filters match R', same(await list('state'), expected.facet_state_or), true)
   console.log('   facet ms:', await page.evaluate(() => +document.querySelector('.pqv').plank.timings.lastFacet.toFixed(2)))
+  await clear()
+}
+
+// ---- summary row: a figure per column over the rows shown --------------------
+{
+  const summaryBtn = page.locator('.pqv-toolbar .pqv-summarybtn')
+  const foot = page.locator('.pqv-foot')
+  const fig = (name) => page.locator(`.pqv-fcell[data-name="${name}"] .pqv-fig`)
+  const figure = async (name) => (await fig(name).locator('.pqv-figval').textContent())
+  // Every figure in a column's menu: { mean: '56.6', ... }
+  const menu = async (name) => {
+    await fig(name).click()
+    const out = await page.locator('.pqv-figitem').evaluateAll((els) =>
+      Object.fromEntries(els.map((e) => [e.dataset.figure, e.lastChild.textContent])))
+    await page.keyboard.press('Escape')
+    return out
+  }
+  const plain = (text) => +text.replace(/[,%]/g, '')
+  // Text figures match exactly; numbers to the last digit shown.
+  const agrees = async (label, want) => {
+    for (const [name, stats] of Object.entries(want)) {
+      const got = await menu(name)
+      const wrong = Object.entries(stats).filter(([stat, v]) => (typeof v === 'string' ? got[stat] !== v
+        : Math.abs(plain(got[stat]) - v) > 0.5 * 10 ** -((got[stat].replace('%', '').split('.')[1] || '').length || 0) + 1e-9 &&
+          Math.abs(plain(got[stat]) / v - 1) > 1e-6))
+      check(`${label}: ${name} matches R`, wrong.map(([stat, v]) => `${stat} ${got[stat]} not ${v}`).join('; '), '')
+    }
+  }
+  check('summary row: off at first', await foot.isVisible(), false)
+  const rowsBefore = await page.evaluate(() => document.querySelector('.pqv').plank.grid.geom().viewH)
+  await summaryBtn.click()
+  await settle()
+  check('Summary button shows the row', [await foot.isVisible(), await summaryBtn.getAttribute('aria-pressed')].join(), 'true,true')
+  check('the usual figures', (await page.locator('.pqv-figname').allTextContents()).join('|'), 'Distinct|Distinct|Distinct|Mean|Mean|Mean|TRUE|Min|Min|Distinct')
+  check('the row takes its height from the rows', await page.evaluate((before) => {
+    const g = document.querySelector('.pqv').plank.grid
+    return g.geom().viewH === before - g.foot.offsetHeight && g.foot.offsetHeight >= 24
+  }, rowsBefore), true)
+  await agrees('every row', expected.figures_all)
+  check('cells line up with their columns', await page.evaluate(() => {
+    const g = document.querySelector('.pqv').plank.grid
+    return Array.from(g.head.children).every((hc, k) => {
+      const a = hc.getBoundingClientRect()
+      const b = g.foot.children[k].getBoundingClientRect()
+      return Math.abs(a.left - b.left) < 0.6 && Math.abs(a.width - b.width) < 0.6
+    })
+  }), true)
+
+  await query("state = 'Alabama' AND age >= 65")
+  await step()
+  await agrees('filtered', expected.figures_alabama_old)
+  check('the tooltip says how many values it covers', (await fig('income').getAttribute('title')).includes(' values, ') &&
+    (await fig('income').getAttribute('title')).includes(`${expected.figures_alabama_old.income.missing} missing`), true)
+
+  // the browser reports a scroll late, after a click that followed it
+  const late = await page.evaluate(async () => {
+    const s = document.querySelector('.pqv-scroller')
+    const open = () => !!document.querySelector('.pqv-figpop')
+    const wait = () => new Promise((resolve) => setTimeout(resolve, 400))
+    s.scrollLeft = 0
+    await wait()
+    s.scrollLeft = 120
+    document.querySelector('.pqv-fcell[data-name="income"] .pqv-fig').click()
+    const out = [s.scrollLeft, open()]
+    await wait()
+    out.push(open())
+    s.scrollLeft = 60
+    await wait()
+    out.push(open())
+    s.scrollLeft = 0
+    await wait()
+    return out.join()
+  })
+  check('a menu opened right after scrolling stays, until the table scrolls again', late, '120,true,true,false')
+
+  // choose another figure, with the keyboard
+  await fig('income').focus()
+  await page.keyboard.press('Enter')
+  check('a figure opens its menu at the current choice', await page.evaluate(() => document.activeElement.dataset.figure), 'mean')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  check('chosen with the arrow keys', await fig('income').locator('.pqv-figname').textContent(), 'Median')
+  check('the menu closes and the figure keeps the keyboard', await page.evaluate(() => [!!document.querySelector('.pqv-figpop'), document.activeElement.parentElement.dataset.name].join()), 'false,income')
+  await step()
+  await undoBtn.click()
+  await step()
+  check('undo brings the mean back', await fig('income').locator('.pqv-figname').textContent(), 'Mean')
+  await redoBtn.click()
+  await step()
+  check('redo', await fig('income').locator('.pqv-figname').textContent(), 'Median')
+  const median = await figure('income')
+
+  // a view keeps the row and its figures
+  await page.evaluate(() => document.querySelector('.pqv').plank.views.save('Medians'))
+  check('R code for a view with the summary row', (await page.evaluate(() => document.querySelector('.pqv').plank.views.rCode())).includes('  summary = c(income = "median")'), true)
+  await page.locator('.pqv-figmenu').click()
+  await page.locator('.pqv-figitem', { hasText: 'Back to the usual figures' }).click()
+  await step()
+  check('back to the usual figures', await fig('income').locator('.pqv-figname').textContent(), 'Mean')
+  check('other figures leave the view', await page.locator('.pqv-viewsbtn').innerText(), 'Views')
+  await page.locator('.pqv-figmenu').click()
+  await page.locator('.pqv-figitem', { hasText: 'Hide the summary row' }).click()
+  check('its own menu hides the row', [await foot.isVisible(), await summaryBtn.getAttribute('aria-pressed')].join(), 'false,false')
+  await page.evaluate(() => document.querySelector('.pqv').plank.views.apply('Medians'))
+  await step()
+  check('the view shows the row again', [await foot.isVisible(), await figure('income'), await page.locator('.pqv-viewsbtn').innerText()].join('|'), `true|${median}|View: Medians`)
+
+  // the last row is above the summary row, never under it
+  await page.locator('.pqv-query-input').fill('')
+  await page.locator('.pqv-query-input').press('Enter')
+  await settle()
+  await page.locator('.pqv-scroller').focus()
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Control+ArrowDown')
+  await settle()
+  const last = await page.evaluate(() => {
+    const p = document.querySelector('.pqv').plank
+    const row = Array.from(document.querySelectorAll('.pqv-pinrows .pqv-row')).find((r) => r._i === p.state.view[p.state.view.length - 1])
+    return row ? [Math.round(row.getBoundingClientRect().bottom - p.grid.foot.getBoundingClientRect().top), p.grid.cursor.pos] : null
+  })
+  check('the last row sits just above it', !!last && Math.abs(last[0]) <= 1 && last[1] === expected.total - 1, true)
+  // dragging near it scrolls, as at any edge
+  await page.keyboard.press('Control+ArrowUp')
+  await settle()
+  const cellAt = await page.evaluate(() => {
+    const g = document.querySelector('.pqv').plank.grid
+    const f = g.foot.getBoundingClientRect()
+    return { x: f.left + g.rowNumW + 30, y: f.top }
+  })
+  await page.mouse.move(cellAt.x, cellAt.y - 60)
+  await page.mouse.down()
+  await page.mouse.move(cellAt.x, cellAt.y - 3, { steps: 4 })
+  await page.waitForTimeout(400)
+  await page.mouse.up()
+  check('dragging to its edge scrolls the table', await page.evaluate(() => document.querySelector('.pqv-scroller').scrollTop > 50), true)
+  await page.keyboard.press('Escape')
+
+  // pinned columns, sideways scrolling, no rows
+  await page.evaluate(() => document.querySelector('.pqv').plank.togglePin('age'))
+  await settle()
+  await page.evaluate(() => { document.querySelector('.pqv-scroller').scrollLeft = 400 })
+  await settle()
+  check('a pinned column keeps its figure in view', await page.evaluate(() => {
+    const at = (s) => document.querySelector(s).getBoundingClientRect().left
+    return Math.abs(at('.pqv-fcell[data-name="age"]') - at('.pqv-hcell[data-name="age"]')) < 0.6
+  }), true)
+  await page.evaluate(() => { document.querySelector('.pqv-scroller').scrollLeft = 0; return document.querySelector('.pqv').plank.togglePin('age') })
+  await query('age > 1000')
+  await step()
+  check('no rows: dashes and zeros', [await figure('age'), await figure('state'), await figure('visit_date')].join('|'), '–|0|–')
+  check('no rows: the message is below the row', await page.evaluate(() =>
+    document.querySelector('.pqv-empty').getBoundingClientRect().top >= document.querySelector('.pqv-foot').getBoundingClientRect().bottom - 1), true)
+  await page.locator('.pqv-query-input').fill('')
+  await page.locator('.pqv-query-input').press('Enter')
+  await settle()
+
+  // it is not data: copies and exports leave it out
+  const csv = readFileSync(await (await exportAs('csv')).path(), 'utf8').trim().split(/\r?\n/)
+  check('an export has the rows only', csv.length, expected.total + 1)
+
+  // column formats, and the S key (minimal view included)
+  await page.evaluate(() => {
+    const p = document.querySelector('.pqv').plank
+    p.chooseFigure('income', 'mean')
+    p.grid.opts.onFormat('income', { decimals: 0, big: true })
+  })
+  check("a figure follows the column's display format", await figure('income'), Math.round(expected.figures_all.income.mean).toLocaleString('en-US'))
+  await page.evaluate(() => document.querySelector('.pqv').plank.grid.opts.onFormat('income', null))
+  await page.locator('.pqv-scroller').focus()
+  await page.keyboard.press('m')
+  await page.keyboard.press('s')
+  check('S hides the row in the minimal view', await foot.isVisible(), false)
+  await page.keyboard.press('s')
+  check('and shows it, without leaving that view', [await foot.isVisible(), await page.locator('.pqv-toolbar').isVisible()].join(), 'true,false')
+  await page.keyboard.press('m')
+  if (shots) await page.screenshot({ path: `${shots}/${engine}-04b-summary.png` })
+  console.log('   figures ms:', await page.evaluate(() => +document.querySelector('.pqv').plank.timings.lastFigures.toFixed(2)))
+  // the reader's choice is remembered; leave it off for the rest of the tests
+  if (await page.evaluate(() => { try { return localStorage.getItem('plank.summary') === '1' } catch { return false } })) {
+    await page.reload()
+    await ready(page)
+    await step()
+    check('still on after a reload', [await foot.isVisible(), await figure('state')].join(), 'true,51')
+  }
+  if (await foot.isVisible()) await summaryBtn.click()
+  await deleteView('Medians')
   await clear()
 }
 
@@ -905,7 +1099,11 @@ check('view with counts opens the panel', await cpanel.isVisible(), true)
 check('view with counts: two columns', (await crows()).length, 12)
 check('view with counts is current', await viewsBtn.innerText(), 'View: Region by enrolment')
 await cpanel.locator('.pqv-btn[aria-label="Close the Counts panel"]').click()
-await page.waitForTimeout(400)
+check('the Counts panel closes', await cpanel.isVisible(), false)
+// The label follows 300 ms after the last change, later on a busy machine.
+const closedAt = Date.now()
+await page.waitForFunction(() => document.querySelector('.pqv-viewsbtn').textContent === 'Views', null, { timeout: 5000 }).catch(() => {})
+console.log('   view label ms:', Date.now() - closedAt)
 check('closing its counts leaves the view', await viewsBtn.innerText(), 'Views')
 await applyView('Seventy')
 check('saved view restores rows', await count(), c70)
@@ -1235,10 +1433,12 @@ const box = (loc) => loc.boundingBox()
   check('toolbar: Views is the right-most control', rights.find((r) => r.views).right, maxRight)
   const exportBox = await box(page.locator('.pqv-toolbar .pqv-btn', { hasText: 'Export' }))
   const countsBox = await box(page.locator('.pqv-toolbar .pqv-btn', { hasText: 'Counts' }))
+  const summaryBox = await box(page.locator('.pqv-toolbar .pqv-summarybtn'))
   const markBox = await box(page.locator('.pqv-toolbar .pqv-btn', { hasText: /^Mark$/ }))
   const undoBox = await box(undoBtn)
-  check('toolbar: undo, Counts, Mark, Export to the right of the search, in that order',
-    undoBox.x > searchBox.x + searchBox.width && countsBox.x > undoBox.x && markBox.x > countsBox.x && exportBox.x > markBox.x, true)
+  check('toolbar: undo, Counts, Summary, Mark, Export to the right of the search, in that order',
+    undoBox.x > searchBox.x + searchBox.width && countsBox.x > undoBox.x && summaryBox.x > countsBox.x && markBox.x > summaryBox.x &&
+    exportBox.x > markBox.x, true)
 }
 
 // the row count sits in the top band, left of the data size

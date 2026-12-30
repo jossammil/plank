@@ -9,7 +9,8 @@ plank_view(
   where = NULL,
   sort = NULL,
   counts = NULL,
-  pin = NULL
+  pin = NULL,
+  summary = NULL
 )
 }
 \arguments{
@@ -31,6 +32,10 @@ is.}
 
 \item{pin}{Columns to pin: they move to the left of the table and stay in
 view when scrolling sideways. They must be among those shown.}
+
+\item{summary}{Show the summary row when the view is used: \code{TRUE} for each
+column's usual figure, or a named character vector such as
+\code{c(income = "median")}; see \code{\link[=plank]{plank()}}. \code{NULL} leaves the row as it is.}
 }
 \value{
 A \code{plank_view} object.
@@ -39,7 +44,7 @@ A \code{plank_view} object.
 A view is a named state of the table that readers can switch to from the
 \strong{Views} menu: which columns are shown and in what order, which are
 pinned, which rows are kept, how they are sorted, and optionally the
-\strong{Counts} panel. Pass a
+\strong{Counts} panel and the summary row. Pass a
 named list of views to \code{\link[=plank]{plank()}}'s \code{views} argument.
 }
 \details{

@@ -17,7 +17,7 @@ PQV_KDF_ITER <- 300000L
 PQV_MAC_PREFIX <- "pqview1"
 
 # Payload fields that reveal something about the data; they travel encrypted.
-PQV_SECRET_FIELDS <- c("meta", "columns", "notes", "where", "sort", "pin", "formats", "counts", "views")
+PQV_SECRET_FIELDS <- c("meta", "columns", "notes", "where", "sort", "pin", "formats", "counts", "summary", "views")
 
 need_openssl <- function() {
   if (!requireNamespace("openssl", quietly = TRUE)) {

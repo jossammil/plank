@@ -142,6 +142,76 @@
     "Wyoming": 1023
   },
   "facet_age_na_west": 748,
+  "figures_all": {
+    "income": {
+      "mean": 62574.5966595652,
+      "median": 49039.175,
+      "sum": 5756862892.68006,
+      "min": 2706.28,
+      "max": 1050657.77,
+      "missing": 8000,
+      "distinct": 91628
+    },
+    "age": {
+      "mean": 56.5968144329897,
+      "median": 57
+    },
+    "enrolled": {
+      "mean": 50.2105263157895,
+      "sum": 47700,
+      "missing": 5000
+    },
+    "state": {
+      "distinct": 51
+    },
+    "comment": {
+      "distinct": 33034,
+      "missing": 40000
+    },
+    "visit_date": {
+      "min": "2022-01-01",
+      "max": "2024-12-31"
+    },
+    "updated_at": {
+      "min": "2024-01-01 00:04:42",
+      "max": "2024-12-31 23:56:45"
+    }
+  },
+  "figures_alabama_old": {
+    "income": {
+      "mean": 59980.5790447761,
+      "median": 48870.84,
+      "sum": 40186987.96,
+      "min": 4708.73,
+      "max": 599113.49,
+      "missing": 73,
+      "distinct": 670
+    },
+    "age": {
+      "mean": 79.7065948855989,
+      "median": 80
+    },
+    "enrolled": {
+      "mean": 50,
+      "sum": 355,
+      "missing": 33
+    },
+    "state": {
+      "distinct": 1
+    },
+    "comment": {
+      "distinct": 436,
+      "missing": 307
+    },
+    "visit_date": {
+      "min": "2022-01-01",
+      "max": "2024-12-31"
+    },
+    "updated_at": {
+      "min": "2024-01-01 06:30:35",
+      "max": "2024-12-31 23:29:11"
+    }
+  },
   "west_income_sum": 1435638435.94,
   "west_age_na": 748,
   "west_visit_first": "2023-03-18",

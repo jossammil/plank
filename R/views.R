@@ -3,7 +3,7 @@
 #' A view is a named state of the table that readers can switch to from the
 #' **Views** menu: which columns are shown and in what order, which are
 #' pinned, which rows are kept, how they are sorted, and optionally the
-#' **Counts** panel. Pass a
+#' **Counts** panel and the summary row. Pass a
 #' named list of views to [plank()]'s `views` argument.
 #'
 #' In the viewer, **Views** > **Copy as R code** writes this call for the
@@ -23,6 +23,9 @@
 #' @param counts One or two column names to count rows by in the **Counts**
 #'   panel, which opens when the view is used. `NULL` leaves the panel as it
 #'   is.
+#' @param summary Show the summary row when the view is used: `TRUE` for each
+#'   column's usual figure, or a named character vector such as
+#'   `c(income = "median")`; see [plank()]. `NULL` leaves the row as it is.
 #'
 #' @return A `plank_view` object.
 #' @seealso [plank()]
@@ -40,7 +43,8 @@
 #'   )
 #' }
 #' @export
-plank_view <- function(columns = NULL, where = NULL, sort = NULL, counts = NULL, pin = NULL) {
+plank_view <- function(columns = NULL, where = NULL, sort = NULL, counts = NULL, pin = NULL,
+                       summary = NULL) {
   check_names_arg(columns, "columns")
   check_names_arg(pin, "pin")
   check_names_arg(sort, "sort")
@@ -51,8 +55,10 @@ plank_view <- function(columns = NULL, where = NULL, sort = NULL, counts = NULL,
   if (!is.null(where) && !(is.character(where) && length(where) == 1L && !is.na(where))) {
     stop("`where` must be a single string.", call. = FALSE)
   }
+  check_summary_arg(summary)
   structure(
-    list(columns = columns, where = where, sort = sort, counts = counts, pin = pin),
+    list(columns = columns, where = where, sort = sort, counts = counts, pin = pin,
+         summary = if (!isFALSE(summary)) summary),
     class = "plank_view"
   )
 }
@@ -68,7 +74,8 @@ print.plank_view <- function(x, ...) {
   show("pin", x$pin)
   show("sort", x$sort)
   show("counts", x$counts)
-  if (is.null(x$columns) && is.null(x$where) && is.null(x$sort) && is.null(x$counts) && is.null(x$pin)) {
+  show("summary", if (isTRUE(x$summary)) "the usual figures" else if (length(x$summary)) paste(names(x$summary), "=", x$summary))
+  if (all(vapply(unclass(x), is.null, NA))) {
     cat("  (the starting columns, no filters)\n")
   }
   invisible(x)
@@ -165,7 +172,35 @@ browser_formats <- function(formats, names) {
   stats::setNames(out, names(formats))
 }
 
-# Views as a list the browser reads: list(name, columns, where, sort, pinned, counts).
+# Figures the summary row can show (FIGURES in srcjs/src/figures.js).
+SUMMARY_FIGURES <- c("mean", "median", "sum", "min", "max", "missing", "distinct", "none")
+
+# `summary` is TRUE, FALSE or a named vector such as c(income = "median").
+check_summary_arg <- function(summary, arg = "summary") {
+  if (is.null(summary) || isTRUE(summary) || isFALSE(summary)) return(invisible())
+  if (is.list(summary) && all(vapply(summary, function(s) is.character(s) && length(s) == 1L, NA))) summary <- unlist(summary)
+  if (!is.character(summary) || !length(summary) || is.null(names(summary)) || anyNA(names(summary)) || any(!nzchar(names(summary)))) {
+    stop("`", arg, "` must be TRUE, FALSE or a named vector of figures, such as c(income = \"median\").", call. = FALSE)
+  }
+  bad <- unique(summary[!summary %in% SUMMARY_FIGURES])
+  if (length(bad)) {
+    stop("Unknown figure in `", arg, "`: ", paste0("'", bad, "'", collapse = ", "), ". Use ",
+         paste0("\"", SUMMARY_FIGURES, "\"", collapse = ", "), ".", call. = FALSE)
+  }
+  twice <- names(summary)[duplicated(names(summary))]
+  if (length(twice)) stop("`", arg, "` names '", twice[1L], "' twice.", call. = FALSE)
+  invisible()
+}
+
+# The summary row as the browser reads it: NULL (off), TRUE, or list(income = "median").
+browser_summary <- function(summary, names, context = "") {
+  if (is.null(summary) || isFALSE(summary)) return(NULL)
+  if (isTRUE(summary)) return(TRUE)
+  check_known(names(summary), names, "summary", context)
+  as.list(summary)
+}
+
+# Views as a list the browser reads: list(name, columns, where, sort, pinned, counts, summary).
 browser_views <- function(views, names, default_columns) {
   if (is.null(views)) return(NULL)
   if (inherits(views, "plank_view")) {
@@ -196,6 +231,7 @@ browser_views <- function(views, names, default_columns) {
     if (!is.null(v$sort)) out$sort <- browser_sort(v$sort, names, shown, context)
     if (!is.null(v$pin)) out$pinned <- browser_pin(v$pin, names, shown, context)
     if (!is.null(v$counts)) out$counts <- as.list(v$counts)
+    if (!is.null(v$summary)) out$summary <- browser_summary(v$summary, names, context)
     out
   }, labels, views))
 }

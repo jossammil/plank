@@ -1,3 +1,21 @@
+# plank 0.17.0
+
+* **Summary row.** The new **Summary** button (or the `S` key) shows a row at
+  the foot of the table with a figure for each column: the mean of numbers,
+  the share TRUE of logical columns, the earliest date, the number of distinct
+  values of text. It covers the rows your filters keep and follows them.
+* Click a figure to see all of that column's: mean, median, sum, minimum,
+  maximum, missing and distinct. Choose one to show it instead, or none. Undo
+  takes a choice back, and saved views keep the row and its figures.
+* The row works in the minimal view and with pinned columns. It is never part
+  of a copy or an export. Whether it shows is remembered in the browser.
+* From R: `plank(df, summary = TRUE)`, or `summary = c(income = "median")` to
+  choose some columns' figures; `plank_view(summary = )` for a view.
+* A menu opened on a cell right after scrolling, such as a mark's, no longer
+  closes by itself.
+* For pages that embed Plank: `Plank.mount(el, { summary: true })` starts with
+  the row on, or `{ summary: { income: 'median' } }`. `Plank.apiVersion` stays 1.
+
 # plank 0.16.1
 
 * The counts beside the values in a column's checklist now follow your other

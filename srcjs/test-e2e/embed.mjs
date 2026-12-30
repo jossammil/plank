@@ -59,7 +59,7 @@ check('version and API version', await p.evaluate(() => [typeof Plank.version, P
 // ---- options passed in win when nothing is remembered ----------------------
 await p.evaluate(() => localStorage.setItem('plank.theme', 'starship'))
 const a = await p.evaluate(async (table) => {
-  const v = Plank.mount(document.getElementById('a'), { title: 'A', theme: 'dark', minimal: true }, { remember: false, allowOpen: false })
+  const v = Plank.mount(document.getElementById('a'), { title: 'A', theme: 'dark', minimal: true, summary: { score: 'max' } }, { remember: false, allowOpen: false })
   window.va = v
   await v.openTable(table, { name: 'first' })
   await v.openTable({ columns: [{ name: 'x', values: [1, 2] }] }, { name: 'second' })
@@ -67,6 +67,7 @@ const a = await p.evaluate(async (table) => {
   return {
     themes: roots.map((r) => r.dataset.theme),
     minimal: roots.map((r) => r.classList.contains('pqv-minimal')),
+    summary: roots.map((r) => Array.from(r.querySelectorAll('.pqv-figname'), (e) => e.textContent)),
     tabs: v.tabs.map((t) => t.name),
     active: v.active,
     plus: document.querySelectorAll('#a .pqv-tabopen').length,
@@ -75,6 +76,7 @@ const a = await p.evaluate(async (table) => {
 }, TABLE)
 check('remember:false: the theme passed in beats a saved one', a.themes, ['dark', 'dark'])
 check('minimal from the payload reaches tabs opened later', a.minimal, [true, true])
+check('summary from the payload: on in every tab, with the figures it names', a.summary, [['Mean', 'Distinct', 'Max'], ['Mean']])
 check('openTable opens tabs', [a.tabs, a.active, a.rows], [['first', 'second'], 1, 2])
 check('allowOpen:false: no + tab button', a.plus, 0)
 await p.locator('#a .pqv:not([hidden]) .pqv-cell').first().click().catch(() => {})
