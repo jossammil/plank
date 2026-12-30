@@ -1539,7 +1539,7 @@ const applyView = async (name) => {
   await step()
 }
 await openViews()
-check('views from R are listed', (await vpanel.locator('.pqv-view-name').allInnerTexts()).join('|'), 'Older West|Region by enrolment|Income for age')
+check('views from R are listed', (await vpanel.locator('.pqv-view-name').allInnerTexts()).join('|'), 'Older West|Region by enrolment|Income for age|Older incomes')
 await applyView('Older West')
 check('R view: rows', await count(), expected.view_older_west)
 check('R view: columns', (await headNames()).join('|'), 'record_id|state|region|age|income|enrolled')
@@ -1555,7 +1555,7 @@ await openViews()
 await vpanel.locator('input[aria-label="View name"]').fill('Seventy')
 await vpanel.locator('.pqv-btn', { hasText: 'Save' }).click()
 check('view saved', await vpanel.locator('.pqv-mark-msg').innerText(), "Saved 'Seventy'.")
-check('saved view listed', (await vpanel.locator('.pqv-view-name').allInnerTexts()).join('|'), 'Older West|Region by enrolment|Income for age|Seventy')
+check('saved view listed', (await vpanel.locator('.pqv-view-name').allInnerTexts()).join('|'), 'Older West|Region by enrolment|Income for age|Older incomes|Seventy')
 check('saved view is current', await vpanel.locator('.pqv-view-on .pqv-view-name').innerText(), 'Seventy')
 const rCode = await page.evaluate(() => document.querySelector('.pqv').plank.views.rCode())
 check('R code for the view', rCode, [
@@ -1606,11 +1606,11 @@ const myView = vpanel.locator('.pqv-view').filter({ has: page.locator('.pqv-view
 await myView.locator('.pqv-link', { hasText: 'Rename' }).click()
 await vpanel.locator('input[aria-label="New name for Seventy"]').fill('Over seventy')
 await vpanel.locator('input[aria-label="New name for Seventy"]').press('Enter')
-check('view renamed', (await vpanel.locator('.pqv-view-name').allInnerTexts()).join('|'), 'Older West|Region by enrolment|Income for age|Over seventy')
+check('view renamed', (await vpanel.locator('.pqv-view-name').allInnerTexts()).join('|'), 'Older West|Region by enrolment|Income for age|Older incomes|Over seventy')
 const renamed = vpanel.locator('.pqv-view').filter({ has: page.locator('.pqv-view-name', { hasText: /^Over seventy$/ }) })
 await renamed.locator('.pqv-link', { hasText: 'Delete' }).click()
 await renamed.locator('.pqv-link.pqv-danger', { hasText: 'Delete' }).click()
-check('view deleted', (await vpanel.locator('.pqv-view-name').allInnerTexts()).join('|'), 'Older West|Region by enrolment|Income for age')
+check('view deleted', (await vpanel.locator('.pqv-view-name').allInnerTexts()).join('|'), 'Older West|Region by enrolment|Income for age|Older incomes')
 await page.keyboard.press('Escape')
 if (await cpanel.isVisible()) await cpanel.locator('.pqv-btn[aria-label="Close the Counts panel"]').click()
 
@@ -1664,6 +1664,84 @@ if (await cpanel.isVisible()) await cpanel.locator('.pqv-btn[aria-label="Close t
   await perYear.locator('.pqv-calc-acts button', { hasText: 'Delete' }).click()
   await step()
   await deleteView('By month')
+}
+
+// a view that opens a cross-table
+{
+  const x = page.locator('.pqv-cross:not([hidden])')
+  const tabNames = () => page.locator('.pqv:not([hidden]) .pqv-tab').allTextContents()
+  const goTo = async (name) => {
+    await page.locator('.pqv:not([hidden]) .pqv-tab', { hasText: name }).click()
+    await settle()
+  }
+  const rowNames = () => x.locator('tbody th').allTextContents()
+  // The buttons of the data tab, which is hidden while a cross-table is open.
+  const label = () => page.locator('.pqv-viewsbtn').first().textContent()
+  const rCode = () => page.evaluate(() => document.querySelector('.pqv').plank.views.rCode())
+  await applyView('Older incomes')
+  check('the view opens its cross-table', [(await tabNames()).join('|'), await x.locator('.pqv-title').textContent()].join('; '), 'Plank demo|region × enrolled; Mean income: region × enrolled')
+  check('in the order it asks for, over its rows, as in R', JSON.stringify([await rowNames(), (await x.locator('tbody td.pqv-cross-total').allTextContents()).map((t) => +t.replace(/,/g, ''))]),
+    JSON.stringify([expected.view_cross.order, expected.view_cross.totals]))
+  check('the view is current while it is open', await label(), 'View: Older incomes')
+  await goTo('Plank demo')
+  check('the data tab has its filter', await count(), expected.view_cross.rows)
+  check('R code includes the cross-table', (await rCode()).split('\n').slice(-3).join('\n'),
+    '  where = "(age >= 65)",\n  cross_table = list(rows = "region", columns = "enrolled", show = "mean", value = "income", sort = "-total")\n)')
+  await openViews()
+  const withCross = vpanel.getByLabel('With the cross-table')
+  check('Views offers the open cross-table, or none', (await withCross.locator('option').allTextContents()).join('|'), 'region × enrolled|(none)')
+  await page.keyboard.press('Escape')
+
+  // change it, and save it from its own tab
+  await goTo('region × enrolled')
+  await x.getByLabel('Show', { exact: true }).selectOption('row')
+  await settle()
+  check('another figure leaves the view', await label(), 'Views')
+  await x.getByLabel('Columns', { exact: true }).selectOption('visit_date')
+  await x.getByLabel('Group the columns by').selectOption('year')
+  await settle()
+  await x.locator('.pqv-cross-sort', { hasText: '2023' }).click()
+  await x.locator('button', { hasText: 'Totals' }).click()
+  await settle()
+  const before = JSON.stringify([await x.locator('.pqv-title').textContent(), await rowNames()])
+  await x.locator('button', { hasText: 'Save view' }).click()
+  check('Save view offers a name', await vpanel.locator('input[aria-label="View name"]').inputValue(), 'region × visit_date')
+  await vpanel.locator('input[aria-label="View name"]').press('Enter')
+  await settle()
+  check('and comes back to the cross-table', [(await tabNames()).at(-1), await x.locator('.pqv-toast').textContent()].join('; '), "region × visit_date; Saved 'region × visit_date' under Views, with this cross-table.")
+  check('the saved view is current', await label(), 'View: region × visit_date')
+  check('R code writes the whole setup', (await rCode()).split('\n').at(-2),
+    `  cross_table = list(rows = "region", columns = "visit_date", columns_by = "year", show = "row", totals = FALSE, sort = "-2023")`)
+
+  // switching views uses the same tab; a closed one comes back
+  await goTo('Plank demo')
+  await applyView('Older incomes')
+  check('another view uses the same tab', (await tabNames()).join('|'), 'Plank demo|region × enrolled')
+  await page.locator('.pqv:not([hidden]) .pqv-tabclose').click()
+  await settle()
+  check('closing its cross-table leaves the view', await label(), 'Views')
+  if (markStorage) {
+    await page.reload()
+    await ready(page)
+    await settle()
+  }
+  await applyView('region × visit_date')
+  check('a saved view brings its cross-table back as it was', JSON.stringify([await x.locator('.pqv-title').textContent(), await rowNames()]), before)
+  check('totals and all', [await x.locator('.pqv-cross-total').count(), await x.locator('th[aria-sort]').textContent(), await label()].join('; '), '0; 2023▼; View: region × visit_date')
+
+  // saved without it
+  await goTo('Plank demo')
+  await openViews()
+  await withCross.selectOption('')
+  await vpanel.locator('input[aria-label="View name"]').fill('Only rows')
+  await vpanel.locator('input[aria-label="View name"]').press('Enter')
+  check('a view can leave it out', (await vpanel.locator('.pqv-view').filter({ hasText: 'Only rows' }).locator('.pqv-view-desc').textContent()).includes('cross-table'), false)
+  await page.keyboard.press('Escape')
+  await page.locator('.pqv:not([hidden]) .pqv-tabclose').click()
+  await settle()
+  await deleteView('Only rows')
+  await deleteView('region × visit_date')
+  await query('')
 }
 await applyView('Older West')
 await page.locator('.pqv-query-input').fill('')

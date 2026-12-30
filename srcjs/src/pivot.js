@@ -2,7 +2,7 @@
 // totals down the side and along the bottom. Everything here is pure: columns
 // and a view in, a table out. crosstab.js draws it.
 
-import { countGroups, formatStat, statDecimals } from './summary.js'
+import { BINS, STATS, countGroups, formatStat, statDecimals } from './summary.js'
 import { columnFigure } from './figures.js'
 
 /** What the cells can show that needs no value column: [key, label]. */
@@ -13,6 +13,45 @@ const SHARE_KEYS = new Set(SHARES.map(([key]) => key))
 
 /** True for a statistic of a value column (mean, median...), false for counts and shares. */
 export const needsValue = (show) => !SHARE_KEYS.has(show)
+
+const SHOWS = new Set(SHARES.concat(STATS).map(([key]) => key))
+const BIN_KEYS = new Set(Object.values(BINS).flat().map(([key]) => key))
+
+/**
+ * A cross-table's setup as a view keeps it, or null when it names no column.
+ * `sort` is 'rows' (their labels), 'total' or the heading of a column, with '-'
+ * in front for the other way round. A null grouping is the usual one.
+ */
+export function cleanCross(raw) {
+  const text = (v) => (typeof v === 'string' && v ? v : null)
+  if (!raw || typeof raw !== 'object' || !text(raw.rows)) return null
+  const show = SHOWS.has(raw.show) ? raw.show : 'count'
+  const bins = Array.isArray(raw.bins) ? raw.bins : []
+  return {
+    rows: raw.rows,
+    cols: text(raw.cols),
+    bins: [0, 1].map((k) => (BIN_KEYS.has(bins[k]) ? bins[k] : null)),
+    show,
+    value: needsValue(show) ? text(raw.value) : null,
+    totals: raw.totals !== false,
+    sort: text(raw.sort) || 'rows',
+  }
+}
+
+/** The order a setup's `sort` asks for, as sortPivotRows() takes it: by label when its column is not there. */
+export function orderFrom(sort, pivot) {
+  const find = (s) => (s === 'rows' ? 'key' : s === 'total' ? 'total'
+    : pivot.colKey ? pivot.cols.find((b) => pivot.colKey.label(b) === s) : undefined)
+  const up = find(sort)
+  if (up !== undefined) return { by: up, dir: 'asc' }
+  const down = sort.startsWith('-') ? find(sort.slice(1)) : undefined
+  return down === undefined ? { by: 'key', dir: 'asc' } : { by: down, dir: 'desc' }
+}
+
+/** The reverse of orderFrom(). */
+export function sortText({ by, dir }, pivot) {
+  return (dir === 'desc' ? '-' : '') + (by === 'key' ? 'rows' : by === 'total' ? 'total' : pivot.colKey.label(by))
+}
 
 /** Columns drawn at most: a wider table cannot be read, or drawn quickly. Totals cover them all. */
 export const MAX_COLS = 100

@@ -1,9 +1,11 @@
 // Saved views: named states of the table (columns and their order, the
 // formulas of calculated ones, pinned columns, column filters, search, WHERE
-// query, sort, the Counts panel and the summary row) that can be switched between. Views are kept per data set in the browser, and a
+// query, sort, the Counts panel, the summary row and a cross-table) that can be
+// switched between. Views are kept per data set in the browser, and a
 // report's author can add views from R (see plank_view()).
 
 import { FIGURES } from './figures.js'
+import { cleanCross } from './pivot.js'
 
 const SPEC_KEYS = ['na', 'min', 'max', 'minText', 'maxText', 'contains', 'mode', 'caseSensitive', 'bool', 'invert', 'join', 'paused']
 const SPEC_DEFAULT = {
@@ -49,7 +51,8 @@ export function specFromView(stored, col, emptySpec) {
  * @param {object} s { columns, specs: [name, spec][], colOf(name), search, searchRegex,
  *   searchInvert, where, whereInvert, sort: {name, dir}[], pinned: string[], counts,
  *   summary: the summary row's chosen figures by column name, or null when it is off,
- *   calculated: { name, text }[], the formulas the view needs }
+ *   calculated: { name, text }[], the formulas the view needs,
+ *   cross: the setup of a cross-table (see cleanCross in pivot.js), or null }
  */
 export function makeView(name, s) {
   const filters = []
@@ -74,6 +77,7 @@ export function makeView(name, s) {
     counts: s.counts ? cleanCounts(s.counts) : null,
     summary: cleanSummary(s.summary, s.columns),
     calculated: cleanFormulas(s.calculated),
+    cross: cleanCross(s.cross),
   }
 }
 
@@ -142,13 +146,14 @@ export function normalizeView(raw) {
       ? { by: strings(raw.counts) } : raw.counts),
     summary: cleanSummary(raw.summary),
     calculated: cleanFormulas(raw.calculated),
+    cross: cleanCross(raw.cross),
   }
 }
 
 /**
  * What decides the rows and columns of a view, as text, so the current
- * state can be matched against saved views. The Counts panel and the summary
- * row are left out.
+ * state can be matched against saved views. The Counts panel, the summary row
+ * and the cross-table are left out.
  */
 export function viewSignature(v) {
   return JSON.stringify([
@@ -197,6 +202,7 @@ export function describeView(v) {
   if (v.sort.length) parts.push('sorted by ' + v.sort.map((s) => s.name + (s.dir === 'desc' ? ' ↓' : '')).join(', '))
   if (v.counts) parts.push('counts by ' + v.counts.by.join(' × '))
   if (v.summary) parts.push('summary row')
+  if (v.cross) parts.push('cross-table ' + [v.cross.rows, v.cross.cols].filter(Boolean).join(' × '))
   return parts.join(' · ') || 'no filters'
 }
 
@@ -232,6 +238,7 @@ export function viewWithout(v, added) {
       counts: v.counts && by.some(keep) ? { ...v.counts, by: by.filter(keep) } : null,
       summary: v.summary ? Object.fromEntries(Object.entries(v.summary).filter(([name]) => keep(name))) : null,
       calculated: (v.calculated || []).filter((f) => keep(f.name)),
+      cross: v.cross && [v.cross.rows, v.cross.cols, v.cross.value].every((name) => !name || keep(name)) ? v.cross : null,
     },
     left,
     filtered: v.filters.filter(([name, s]) => !keep(name) && !s.paused).map(([name]) => name),
@@ -259,6 +266,19 @@ export function viewToR(v, where, name = '', notes = []) {
   if (v.summary) {
     const chosen = Object.entries(v.summary)
     args.push(`summary = ${chosen.length ? `c(${chosen.map(([name, stat]) => `${rName(name)} = ${rString(stat)}`).join(', ')})` : 'TRUE'}`)
+  }
+  if (v.cross) {
+    const c = v.cross
+    const parts = [`rows = ${rString(c.rows)}`]
+    if (c.cols) parts.push(`columns = ${rString(c.cols)}`)
+    const plain = parts.length
+    if (c.bins[0]) parts.push(`rows_by = ${rString(c.bins[0])}`)
+    if (c.bins[1]) parts.push(`columns_by = ${rString(c.bins[1])}`)
+    if (c.show !== 'count') parts.push(`show = ${rString(c.show === 'col' ? 'column' : c.show)}`)
+    if (c.value) parts.push(`value = ${rString(c.value)}`)
+    if (!c.totals) parts.push('totals = FALSE')
+    if (c.sort !== 'rows') parts.push(`sort = ${rString(c.sort)}`)
+    args.push(`cross_table = ${parts.length > plain ? `list(${parts.join(', ')})` : rVector([c.rows, c.cols].filter(Boolean))}`)
   }
   const code = `plank_view(\n  ${args.join(',\n  ')}\n)`
   // A column name may hold a line break; the comment must not end there.

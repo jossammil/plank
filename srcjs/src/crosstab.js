@@ -5,7 +5,10 @@
 import { h } from './dom.js'
 import { readAppearance, applyAppearance } from './appearance.js'
 import { BINS, STATS, defaultBin, groupKey } from './summary.js'
-import { SHARES, MAX_COLS, needsValue, buildPivot, sortPivotRows, cellFormat, pivotColumns, pivotText, pivotCondition } from './pivot.js'
+import {
+  SHARES, MAX_COLS, needsValue, buildPivot, sortPivotRows, cellFormat, pivotColumns, pivotText, pivotCondition,
+  cleanCross, orderFrom, sortText,
+} from './pivot.js'
 import { tableToColumns } from './table.js'
 import { buildColumn, columnProblem } from './store.js'
 import { VALUE_TAGS, csvField } from './counts.js'
@@ -23,7 +26,7 @@ function startBin(col) {
 
 /**
  * @param {HTMLElement} el the tab's root element
- * @param {object} config { rows, cols, bins: [rows, cols], show, value, totals }, by column name
+ * @param {object} config { rows, cols, bins: [rows, cols], show, value, totals, sort }, by column name; see cleanCross()
  * @param {object} ctx from the shell
  * @param {object} ctx.source the data tab's viewer: { ds, state, fields(), getCol(name), formatOf(name),
  *   copyText(text), download(blob, name), undo() }
@@ -36,12 +39,15 @@ function startBin(col) {
  * @param {(table: object, name: string, title: string) => void} ctx.openTable
  * @param {(name: string, title: string) => void} ctx.onName the tab's name changed
  * @param {() => void} ctx.onShown the table shown changed
+ * @param {(name: string) => void} [ctx.saveView] keep this setup in a view of the data tab, offering that name
  */
 export function mountCrossTable(el, config, ctx) {
   const { source } = ctx
   const cfg = { rows: null, cols: null, bins: [null, null], show: 'count', value: null, totals: true, ...config }
   cfg.bins = (cfg.bins || []).concat([null, null]).slice(0, 2)
   const order = { by: 'key', dir: 'asc' }
+  let wanted = cfg.sort || null // an order asked for by its column's heading, until the columns are known
+  delete cfg.sort
   let limit = PAGE
   let token = 0
   let dead = false
@@ -77,6 +83,10 @@ export function mountCrossTable(el, config, ctx) {
     class: 'pqv-btn', type: 'button', text: 'Open as table',
     title: 'Open these figures as an ordinary table in a new tab, to sort, filter or export to any format. It does not follow the filters.',
   })
+  const saveBtn = h('button', {
+    class: 'pqv-btn', type: 'button', text: 'Save view', hidden: !ctx.saveView,
+    title: 'Save this cross-table, with the columns and filters of its data tab, under Views',
+  })
   showSel.append(
     ...SHARES.map(([value, text]) => h('option', { value, text })),
     h('optgroup', { label: 'Of a number column' }, STATS.map(([value, text]) => h('option', { value, text }))))
@@ -100,7 +110,7 @@ export function mountCrossTable(el, config, ctx) {
       h('span', { class: 'pqv-cross-pick' }, word('Columns'), colSel, colBin),
       h('span', { class: 'pqv-cross-pick' }, word('Show'), showSel, valueSel),
       totalsBtn,
-      h('div', { class: 'pqv-tright' }, copyBtn, csvBtn, tableBtn)),
+      h('div', { class: 'pqv-tright' }, copyBtn, csvBtn, tableBtn, saveBtn)),
     body, foot, tabStrip)
 
   const fields = () => source.fields()
@@ -168,7 +178,7 @@ export function mountCrossTable(el, config, ctx) {
     msg.hidden = false
     count.textContent = ''
     more.hidden = true
-    for (const b of [copyBtn, csvBtn, tableBtn]) b.disabled = true
+    for (const b of [copyBtn, csvBtn, tableBtn, saveBtn]) b.disabled = true
     ctx.onShown()
   }
   const timings = {}
@@ -198,6 +208,11 @@ export function mountCrossTable(el, config, ctx) {
     const view = source.state.view
     const pivot = buildPivot(view, rowKey, colKey, cfg.show, valueCol)
     const drawn = pivot.cols.slice(0, MAX_COLS)
+    saveBtn.disabled = false
+    if (wanted) {
+      Object.assign(order, orderFrom(wanted, pivot))
+      wanted = null
+    }
     if (typeof order.by === 'number' && !drawn.includes(order.by)) Object.assign(order, { by: 'key', dir: 'asc' })
     shown = { pivot, cols: drawn, format: cellFormat(pivot, drawn, valueCol ? source.formatOf(valueCol.name) : null) }
     timings.count = performance.now() - t
@@ -360,6 +375,7 @@ export function mountCrossTable(el, config, ctx) {
   // ---- acting on the controls ---------------------------------------------------------
   const changed = () => {
     limit = PAGE
+    wanted = null
     Object.assign(order, { by: 'key', dir: 'asc' })
     body.scrollTo(0, 0)
     return update()
@@ -399,13 +415,33 @@ export function mountCrossTable(el, config, ctx) {
     setTimeout(() => { copyBtn.textContent = 'Copy' }, 1500)
   })
   csvBtn.addEventListener('click', () => source.download(new Blob([text(',')], { type: 'text/csv;charset=utf-8' }), fileName()))
+  saveBtn.addEventListener('click', () => ctx.saveView(by()))
   tableBtn.addEventListener('click', () => ctx.openTable({ columns: columns() }, `${by()} (table)`, describe()))
 
   const api = {
     crossTable: true,
     tabStrip, timings, update,
     ready: update(),
-    config: () => ({ ...cfg, bins: cfg.bins.slice(), sort: { ...order } }),
+    config: () => ({ ...cfg, bins: cfg.bins.slice() }),
+    /** What a view keeps: as config(), with the order, and without the usual groupings. */
+    setup: () => {
+      const { rowKey, colKey } = shown ? shown.pivot : {}
+      const chosen = (key, bin) => (key && BINS[key.col.type] && bin !== startBin(key.col) ? bin : null)
+      return cleanCross({
+        ...cfg,
+        bins: [chosen(rowKey, cfg.bins[0]), chosen(colKey, cfg.bins[1])],
+        sort: shown ? sortText(order, shown.pivot) : wanted,
+      })
+    },
+    /** Shows another setup, such as a view's. */
+    use: (setup) => {
+      const { sort, ...rest } = cleanCross(setup)
+      Object.assign(cfg, rest)
+      wanted = sort
+      limit = PAGE
+      body.scrollTo(0, 0)
+      return update()
+    },
     /** The table shown as store columns, for getColumns() and getRows(). */
     shown: () => {
       if (!shown) return null

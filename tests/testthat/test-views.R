@@ -28,7 +28,7 @@ test_that("sort and counts are checked against the data", {
 test_that("plank_view() checks its arguments and prints", {
   v <- plank_view(columns = c("mpg", "cyl"), where = "mpg > 25", sort = "-mpg", counts = "cyl")
   expect_s3_class(v, "plank_view")
-  expect_output(print(v), "where      mpg > 25")
+  expect_output(print(v), "where       mpg > 25")
   expect_output(print(plank_view()), "starting columns")
   expect_error(plank_view(columns = 1), "character vector")
   expect_error(plank_view(where = c("a", "b")), "single string")
@@ -82,7 +82,7 @@ test_that("a view can bring calculated columns", {
   expect_match(htmlwidgets:::toJSON(w$x), '"calculated":[{"name":"k","text":"hp / 1000"}]', fixed = TRUE)
   expect_null(plank(mtcars, views = list(a = plank_view()))$x$views[[1]]$calculated)
   expect_identical(plank_view(calculated = list(k = "hp / 1000"))$calculated, list(k = "hp / 1000"))
-  expect_output(print(plank_view(calculated = c(k = "hp / 1000"))), "calculated k = hp / 1000")
+  expect_output(print(plank_view(calculated = c(k = "hp / 1000"))), "calculated  k = hp / 1000")
 
   expect_error(plank_view(calculated = "hp / 1000"), "named vector of formulas")
   expect_error(plank_view(calculated = c(k = "")), "named vector of formulas")
@@ -93,6 +93,34 @@ test_that("a view can bring calculated columns", {
   # a column one view brings is not there for another
   expect_error(plank(mtcars, views = list(a = plank_view(calculated = c(k = "hp")), b = plank_view(columns = "k"))),
                "Unknown column in view 'b' `columns`: 'k'")
+})
+
+test_that("a view can open a cross-table", {
+  cross <- function(x) plank(mtcars, views = list(a = plank_view(cross_table = x, calculated = c(k = "hp / wt"))))$x$views[[1]]$cross
+  expect_identical(cross("cyl"), list(rows = "cyl"))
+  expect_identical(cross(c("cyl", "gear")), list(rows = "cyl", cols = "gear"))
+  expect_identical(
+    cross(list(columns = "gear", rows = "cyl", show = "mean", value = "k", rows_by = "value", totals = FALSE, sort = "-total")),
+    list(rows = "cyl", cols = "gear", bins = list("value", NA), show = "mean", value = "k", totals = FALSE, sort = "-total")
+  )
+  expect_identical(cross(list(rows = "cyl", columns = "gear", show = "column", totals = TRUE)), list(rows = "cyl", cols = "gear", show = "col"))
+  w <- plank(mtcars, views = list(a = plank_view(cross_table = list(rows = "cyl", rows_by = "range"))))
+  expect_match(htmlwidgets:::toJSON(w$x), '"cross":{"rows":"cyl","bins":["range",null]}', fixed = TRUE)
+  expect_output(print(plank_view(cross_table = c("cyl", "gear"))), "cross_table rows = cyl, columns = gear")
+  expect_null(plank_view()$cross_table)
+
+  expect_error(plank_view(cross_table = c("a", "b", "c")), "one or two column names")
+  expect_error(plank_view(cross_table = 1), "one or two column names, or a list")
+  expect_error(plank_view(cross_table = list("a")), "or a list such as")
+  expect_error(plank_view(cross_table = list(row = "a")), "Unknown setting in `cross_table`: 'row'")
+  expect_error(plank_view(cross_table = list(columns = "a")), "needs `rows`")
+  expect_error(plank_view(cross_table = list(rows = c("a", "b"))), "single string")
+  expect_error(plank_view(cross_table = list(rows = "a", show = "average")), "must be one of \"count\"")
+  expect_error(plank_view(cross_table = list(rows = "a", rows_by = "week")), "must be one of \"value\"")
+  expect_error(plank_view(cross_table = list(rows = "a", show = "mean")), "needs `value`")
+  expect_error(plank_view(cross_table = list(rows = "a", value = "b")), "needs `show`")
+  expect_error(plank_view(cross_table = list(rows = "a", totals = "no")), "TRUE or FALSE")
+  expect_error(cross("nope"), "Unknown column in view 'a' `cross_table$rows`: 'nope'", fixed = TRUE)
 })
 
 test_that("column names come from parquet files too", {
@@ -113,7 +141,7 @@ test_that("pinned columns reach the browser and are checked", {
   v <- plank(mtcars, views = list(a = plank_view(columns = c("hp", "wt"), pin = "wt")))$x$views
   expect_identical(v[[1]]$pinned, list("wt"))
   expect_error(plank(mtcars, views = list(a = plank_view(columns = "hp", pin = "wt"))), "view 'a' `pin` must be shown")
-  expect_output(print(plank_view(pin = "x")), "pin        x")
+  expect_output(print(plank_view(pin = "x")), "pin         x")
 })
 
 test_that("number formats reach the browser and are checked", {
@@ -166,7 +194,7 @@ test_that("the summary row reaches the browser and is checked", {
   expect_identical(v[[2]], list(name = "b", summary = list(mpg = "max")))
   expect_identical(v[[3]], list(name = "c"))
   expect_error(plank(mtcars, views = list(a = plank_view(summary = c(zz = "max")))), "view 'a' `summary`")
-  expect_output(print(plank_view(summary = c(mpg = "max"))), "summary    mpg = max")
+  expect_output(print(plank_view(summary = c(mpg = "max"))), "summary     mpg = max")
   expect_output(print(plank_view(summary = TRUE)), "the usual figures")
   expect_output(print(plank_view(summary = FALSE)), "starting columns")
 })

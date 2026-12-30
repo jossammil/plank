@@ -137,6 +137,24 @@ test('a view brings the formulas of its calculated columns', () => {
   assert.deepEqual(normalizeView({ name: 'x', calculated: [{ name: 'a', text: 'b' }, { name: 'a', text: 'c' }, { name: 'z', text: ' ' }, null, 'q', { text: 'b' }] }).calculated, [{ name: 'a', text: 'b' }])
 })
 
+test('a view keeps a cross-table', () => {
+  const cross = { rows: 'region', cols: 'age', bins: [null, 'range'], show: 'mean', value: 'age', totals: false, sort: '-total' }
+  const v = makeView('x', state({ cross }))
+  assert.deepEqual(v.cross, cross)
+  assert.deepEqual(parseSaved(serializeSaved([v]))[0].cross, cross)
+  assert.equal(viewSignature(v), viewSignature(makeView('x', state())), 'like the Counts panel, it does not decide by itself')
+  assert.match(describeView(v), /cross-table region × age$/)
+  assert.match(viewToR(v, ''), /\n {2}cross_table = list\(rows = "region", columns = "age", columns_by = "range", show = "mean", value = "age", totals = FALSE, sort = "-total"\)\n\)$/)
+  const short = (c) => /cross_table = (.*)\n/.exec(viewToR(makeView('x', state({ cross: c })), ''))[1]
+  assert.equal(short({ rows: 'region', cols: 'age' }), 'c("region", "age")')
+  assert.equal(short({ rows: 'region' }), '"region"')
+  assert.equal(short({ rows: 'region', cols: 'age', show: 'col' }), 'list(rows = "region", columns = "age", show = "column")')
+  assert.equal(viewWithout(v, new Set(['age'])).view.cross, null)
+  assert.deepEqual(viewWithout(v, new Set(['other'])).view.cross, cross)
+  assert.equal(normalizeView({ name: 'x' }).cross, null)
+  assert.deepEqual(normalizeView({ name: 'x', cross: { rows: 'a' } }).cross, { rows: 'a', cols: null, bins: [null, null], show: 'count', value: null, totals: true, sort: 'rows' })
+})
+
 test('a view keeps the summary row when it is on', () => {
   const on = makeView('s', state({ summary: { age: 'median', gone: 'mean', region: 'average' } }))
   assert.deepEqual(on.summary, { age: 'median' })

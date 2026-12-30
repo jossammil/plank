@@ -240,9 +240,14 @@ plank(my_data, formats = list(income = list(decimals = 2, big_mark = TRUE)))
   - Views passed from R with `views = list("Name" = plank_view(...))` are
     listed under "In this report" for every reader. A view can add calculated
     columns: `plank_view(calculated = c(income_k = "income / 1000"))`.
+  - **Save view** in a cross-table's tab keeps its setup with a view, and
+    opening the view opens it again. From R:
+    `plank_view(cross_table = c("region", "year"))`, or a list to choose the
+    figure, the grouping, the totals and the order; see `?plank_view`.
   - **Copy as R code** writes the `plank_view()` call for the current state,
-    with the column filters and search written as `where` and the formulas as
-    `calculated`, ready to paste into the `views` argument. Marks are left out.
+    with the column filters and search written as `where`, the formulas as
+    `calculated` and an open cross-table as `cross_table`, ready to paste into
+    the `views` argument. Marks are left out.
   - Switching views is an undoable step. Views don't include marker columns.
 - **Marker columns.** **Mark** creates a new column (say `review`) and sets
   a value (`1` unless you type another) on every filtered row; clicking a
