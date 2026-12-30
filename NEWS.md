@@ -11,6 +11,8 @@
   of a copy or an export. Whether it shows is remembered in the browser.
 * From R: `plank(df, summary = TRUE)`, or `summary = c(income = "median")` to
   choose some columns' figures; `plank_view(summary = )` for a view.
+* A menu opened on a cell right after scrolling, such as a mark's, no longer
+  closes by itself.
 * For pages that embed Plank: `Plank.mount(el, { summary: true })` starts with
   the row on, or `{ summary: { income: 'median' } }`. `Plank.apiVersion` stays 1.
 

@@ -296,6 +296,27 @@ await clear()
   check('the tooltip says how many values it covers', (await fig('income').getAttribute('title')).includes(' values, ') &&
     (await fig('income').getAttribute('title')).includes(`${expected.figures_alabama_old.income.missing} missing`), true)
 
+  // the browser reports a scroll late, after a click that followed it
+  const late = await page.evaluate(async () => {
+    const s = document.querySelector('.pqv-scroller')
+    const open = () => !!document.querySelector('.pqv-figpop')
+    const wait = () => new Promise((resolve) => setTimeout(resolve, 400))
+    s.scrollLeft = 0
+    await wait()
+    s.scrollLeft = 120
+    document.querySelector('.pqv-fcell[data-name="income"] .pqv-fig').click()
+    const out = [s.scrollLeft, open()]
+    await wait()
+    out.push(open())
+    s.scrollLeft = 60
+    await wait()
+    out.push(open())
+    s.scrollLeft = 0
+    await wait()
+    return out.join()
+  })
+  check('a menu opened right after scrolling stays, until the table scrolls again', late, '120,true,true,false')
+
   // choose another figure, with the keyboard
   await fig('income').focus()
   await page.keyboard.press('Enter')

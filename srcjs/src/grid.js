@@ -132,8 +132,10 @@ export class Grid {
     this.canvas.addEventListener('pointerdown', (e) => this.onPointerDown(e))
 
     this.scroller.addEventListener('scroll', () => {
-      // A popover attached to a cell would drift away from it.
-      if (this.pop && this.pop.cell) this.closePop()
+      // A popover attached to a cell would drift away from it. The event can
+      // come after a click that followed the scroll: then nothing has moved.
+      const at = this.pop && this.pop.cell
+      if (at && (at.left !== this.scroller.scrollLeft || at.top !== this.scroller.scrollTop)) this.closePop()
       this.schedule()
     }, { passive: true })
     this.canvas.addEventListener('click', (e) => {
@@ -1052,7 +1054,8 @@ export class Grid {
       el.classList.remove('pqv-pop-up')
     }
     anchor.setAttribute('aria-expanded', 'true')
-    this.pop = { el, anchor, cell }
+    // For a popover attached to a cell: where the table was scrolled to.
+    this.pop = { el, anchor, cell: cell ? { left: this.scroller.scrollLeft, top: this.scroller.scrollTop } : null }
     if (focus) focus.focus()
   }
 
