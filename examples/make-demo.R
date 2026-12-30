@@ -25,6 +25,10 @@ save_plank(demo, "examples/demo.html", title = "Plank demo",
       calculated = c(per_year = "income / age"),
       where = "per_year > 1000",
       sort = "-per_year"
+    ),
+    "Older incomes" = plank_view(
+      where = "age >= 65",
+      cross_table = list(rows = "region", columns = "enrolled", show = "mean", value = "income", sort = "-total")
     )
   ))
 cat(sprintf(
@@ -155,6 +159,11 @@ expected <- list(
 
   # Views
   view_older_west = sum(demo$age >= 65 & demo$region == "West", na.rm = TRUE),
+  view_cross = {
+    older <- demo[which(demo$age >= 65), ]
+    m <- sort(tapply(older$income, older$region, mean, na.rm = TRUE), decreasing = TRUE)
+    list(rows = nrow(older), order = names(m), totals = round(as.vector(m), 2))
+  },
   view_per_year = sum(demo$income / demo$age > 1000, na.rm = TRUE),
   view_per_year_first = demo$record_id[which.max(demo$income / demo$age)],
   view_older_west_first = {

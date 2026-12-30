@@ -1,3 +1,15 @@
+# plank 0.22.0
+
+* **Views keep a cross-table.** **Save view**, in a cross-table's tab, saves
+  its setup with the columns and filters of its data: the two columns and how
+  they are grouped, the figure, the totals and the order. Opening the view
+  opens the cross-table again. The Views window can also save one with a view,
+  or leave it out.
+* **From R:** `plank_view(cross_table = c("region", "year"))`, or a list such as
+  `list(rows = "region", columns = "year", show = "mean", value = "income",
+  sort = "-total")`. **Copy as R code** writes it.
+* Views opened one after another use the same cross-table tab.
+
 # plank 0.21.0
 
 * **Views keep the formulas they need.** A saved view brings back its

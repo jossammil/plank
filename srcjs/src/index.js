@@ -2403,14 +2403,16 @@ function mountInstance(el, x, ctx = {}) {
     // The formulas a view needs, from those it brings and those there are.
     const viewFormulas = (v, columns, formulas) => {
       const all = fieldNames().concat(formulas.map((f) => f.name))
-      const also = v.counts ? v.counts.by.concat(v.counts.value || []) : []
+      const also = (v.counts ? v.counts.by.concat(v.counts.value || []) : [])
+        .concat(v.cross ? [v.cross.rows, v.cross.cols, v.cross.value].filter(Boolean) : [])
       return formulasBehind(columns.concat(formulaUses(v.where, all), also), formulas, all)
     }
     const resolveView = (v) => {
       const own = (v.calculated || []).filter((f) => !ds.has(f.name) && !markers.has(f.name))
       const brings = new Set(own.map((f) => f.name))
       const formulas = own.concat(calcDefs().filter((f) => !brings.has(f.name)))
-      const shown = (v.columns || defaultColumns.concat(Array.from(brings))).filter((name) => hasCol(name) || brings.has(name))
+      const known = (name) => hasCol(name) || brings.has(name)
+      const shown = (v.columns || defaultColumns.concat(Array.from(brings))).filter(known)
       // Pinned columns lead the table, as the table will show them.
       const pins = new Set(v.pinned)
       const pinned = shown.filter((c) => pins.has(c))
@@ -2420,6 +2422,7 @@ function mountInstance(el, x, ctx = {}) {
         columns,
         calculated: own.concat(viewFormulas(v, columns, formulas).filter((f) => !brings.has(f.name))),
         needs: viewFormulas({ where: v.where }, columns, formulas),
+        cross: v.cross && [v.cross.rows, v.cross.cols, v.cross.value].every((name) => !name || known(name)) ? v.cross : null,
         pinned,
         filters: v.filters.filter(([name]) => columns.includes(name)),
         sort: v.sort.filter((s) => columns.includes(s.name)),
@@ -2472,9 +2475,13 @@ function mountInstance(el, x, ctx = {}) {
       saveViews()
       updateViewLabel()
     }
-    const currentView = (name = '') => makeView(name, {
+    // This tab's open cross-tables, the one last in view first: { name, setup, bins }.
+    const openCrosses = () => (ctx.crossTables ? ctx.crossTables() : [])
+    const latestCross = () => openCrosses()[0]?.setup || null
+    const currentView = (name = '', cross = null) => makeView(name, {
       columns: picker.selected(),
-      calculated: viewFormulas({ where: queryInput.value, counts: counts.config() }, picker.selected(), calcDefs()),
+      calculated: viewFormulas({ where: queryInput.value, counts: counts.config(), cross }, picker.selected(), calcDefs()),
+      cross,
       specs: Array.from(state.specs),
       colOf: peekCol,
       search: state.search,
@@ -2496,6 +2503,11 @@ function mountInstance(el, x, ctx = {}) {
       const col = peekCol(name)
       return !col || stat !== figureFor(col)
     }).sort()) : null)
+    // Likewise a view with a cross-table, while that is open. A grouping left
+    // to the cross-table is its usual one.
+    const showsCross = (want) => !ctx.openCross || openCrosses().some(({ setup, bins }) =>
+      ['rows', 'cols', 'show', 'value', 'totals', 'sort'].every((k) => want[k] === setup[k]) &&
+      want.bins.every((bin, k) => (bin ? bin === bins[k] : setup.bins[k] === null)))
     updateViewLabel = () => {
       const cur = currentView()
       // Like the panel itself, a formula only the Counts panel uses does not decide.
@@ -2503,11 +2515,13 @@ function mountInstance(el, x, ctx = {}) {
       const sig = signature({ ...cur, needs: viewFormulas({ where: cur.where }, cur.columns, calcDefs()) })
       const match = authorViews.concat(savedViews).find((v) => signature(resolveView(v)) === sig &&
         (!v.counts || countsKey(v.counts) === countsKey(cur.counts)) &&
-        (!v.summary || summaryKey(v.summary) === summaryKey(cur.summary)))
+        (!v.summary || summaryKey(v.summary) === summaryKey(cur.summary)) &&
+        (!v.cross || showsCross(v.cross)))
       activeView = match ? match.name : null
       viewsBtn.textContent = match ? `View: ${match.name}` : 'Views'
       viewsBtn.classList.toggle('pqv-on', !!match)
     }
+    api.updateViewLabel = () => updateViewLabel()
     const applyView = async (view) => {
       if (history.busy) return
       const v = resolveView(view)
@@ -2550,9 +2564,10 @@ function mountInstance(el, x, ctx = {}) {
       }
       record()
       updateViewLabel()
+      if (v.cross && ctx.openCross) await ctx.showCross(v.cross)
     }
-    const saveView = (name) => {
-      const v = currentView(name)
+    const saveView = (name, cross = latestCross()) => {
+      const v = currentView(name, cross)
       const k = savedViews.findIndex((s) => s.name === name)
       if (k >= 0) savedViews[k] = v
       else savedViews.push(v)
@@ -2567,14 +2582,15 @@ function mountInstance(el, x, ctx = {}) {
       current: () => currentView(),
       active: () => activeView,
       apply: (name) => (viewNamed(name) ? applyView(viewNamed(name)) : Promise.reject(new Error(`No view called '${name}'`))),
-      save: (name) => saveView(name),
-      rCode: () => {
+      save: (name, cross) => saveView(name, cross),
+      rCode: (cross = latestCross()) => {
         // Formulas go with the code. Marks cannot, so nothing may name them or
         // a calculated column that needs them.
         const marked = needing(Array.from(markers.keys()))
         const broken = Array.from(calcs.values()).filter((c) => c.col?.error && !marked.includes(c.name)).map((c) => c.name)
         const without = new Set(Array.from(markers.keys()).concat(marked, broken))
-        const { view, left, filtered } = viewWithout(currentView(), without)
+        const now = currentView('', cross)
+        const { view, left, filtered } = viewWithout(now, without)
         const used = state.queryMask !== null ? state.queryCols.filter((name) => without.has(name)) : []
         const where = currentParts({ added: without, query: !used.length }).join(' AND ')
         view.calculated = viewFormulas({ ...view, where }, view.columns, view.calculated)
@@ -2585,11 +2601,21 @@ function mountInstance(el, x, ctx = {}) {
         leftOut('their formulas do not work', left.filter((name) => broken.includes(name)))
         if (filtered.length) notes.push(`Left out with them: the filter on ${filtered.join(', ')}`)
         if (used.length) notes.push(`Left out: the WHERE query, which uses ${used.join(', ')}`)
+        if (now.cross && !view.cross) {
+          const why = [now.cross.rows, now.cross.cols, now.cross.value].filter((name) => without.has(name))
+          notes.push(`Left out: the cross-table, which uses ${why.join(', ')}`)
+        }
         return viewToR(view, where, activeView || '', notes)
       },
     }
 
-    const openViewsPanel = (message = '', bad = false) => {
+    // `from` is a cross-table to save: { index in openCrosses(), name to offer, saved(name) }.
+    const openViewsPanel = (message = '', bad = false, from = null) => {
+      const crosses = openCrosses()
+      const withCross = h('select', { class: 'pqv-input', 'aria-label': 'With the cross-table' },
+        crosses.map((c, k) => h('option', { value: String(k), text: c.name })), h('option', { value: '', text: '(none)' }))
+      withCross.value = from ? String(from.index) : crosses.length ? '0' : ''
+      const cross = () => (withCross.value === '' ? null : crosses[+withCross.value].setup)
       const msg = h('div', { class: 'pqv-mark-msg', 'aria-live': 'polite', text: message || viewStore.error || '' })
       if (bad || (!message && viewStore.error)) msg.classList.add('pqv-bad-text')
       const fail = (text) => {
@@ -2612,7 +2638,11 @@ function mountInstance(el, x, ctx = {}) {
           nameInput.focus()
           return
         }
-        const { replaced, ok } = saveView(name)
+        const { replaced, ok } = saveView(name, cross())
+        if (ok && from) {
+          grid.closePop()
+          return from.saved(name)
+        }
         openViewsPanel(ok ? `${replaced ? 'Replaced' : 'Saved'} '${name}'.` : viewStore.error, !ok)
       }
       nameInput.addEventListener('keydown', (e) => {
@@ -2640,7 +2670,7 @@ function mountInstance(el, x, ctx = {}) {
           link('Update', 'Replace this view with the current columns, filters and sort', () => {
             const k = savedViews.indexOf(v)
             if (k < 0) return
-            savedViews[k] = currentView(v.name)
+            savedViews[k] = currentView(v.name, cross())
             const ok = saveViews()
             updateViewLabel()
             openViewsPanel(ok ? `Updated '${v.name}'.` : viewStore.error, !ok)
@@ -2702,7 +2732,7 @@ function mountInstance(el, x, ctx = {}) {
       })
       rBtn.innerHTML = COPY_ICON + '<span>Copy as R code</span>'
       rBtn.addEventListener('click', async () => {
-        const ok = await copyText(api.views.rCode())
+        const ok = await copyText(api.views.rCode(cross()))
         const label = rBtn.querySelector('span')
         label.textContent = ok ? 'Copied' : 'Copy failed'
         setTimeout(() => { label.textContent = 'Copy as R code' }, 1500)
@@ -2710,13 +2740,23 @@ function mountInstance(el, x, ctx = {}) {
       const pop = h('div', { class: 'pqv-pop pqv-viewspanel', role: 'dialog', 'aria-label': 'Views' },
         h('div', { class: 'pqv-pop-title', text: 'Views' }),
         h('div', { class: 'pqv-views-save' }, nameInput, saveBtn),
+        crosses.length ? h('label', { class: 'pqv-views-cross' }, h('span', { text: 'With the cross-table' }), withCross) : null,
         msg,
         list,
         h('div', { class: 'pqv-pop-foot pqv-views-foot' }, rBtn,
-          h('span', { class: 'pqv-opt-note', text: 'A view keeps columns, filters, search, WHERE, sort, counts, the summary row and the formulas of calculated columns. Marks are not part of views.' })))
+          h('span', { class: 'pqv-opt-note', text: 'A view keeps columns, filters, search, WHERE, sort, counts, the summary row, the formulas of calculated columns and a cross-table. Marks are not part of views.' })))
       grid.openPop(viewsBtn, pop, nameInput)
+      if (from) {
+        nameInput.value = from.name
+        nameInput.select()
+      }
     }
     api.openViewsPanel = openViewsPanel
+    /** Save a cross-table of this tab with a view, from the cross-table's own button. */
+    api.saveCross = (from) => {
+      if (prefs.minimal) setMinimal(false)
+      openViewsPanel('', false, from)
+    }
     viewsBtn.addEventListener('click', () => {
       if (grid.pop && grid.pop.anchor === viewsBtn) grid.closePop()
       else openViewsPanel()
@@ -3258,11 +3298,13 @@ export function mount(el, x, opts = {}) {
     }
   }
 
+  let looks = 0 // counts each time a tab comes into view, to know the latest
   const activate = (k) => {
     if (k === active || !tabs[k]) return
     const prev = active >= 0 ? tabs[active] : null
     if (prev && prev.api && prev.api.grid) prev.api.grid.closePop()
     active = k
+    tabs[k].seen = ++looks
     tabs.forEach((t, j) => { t.root.hidden = j !== k })
     const api = tabs[k].api
     if (api && api.refreshLook) api.refreshLook()
@@ -3284,7 +3326,7 @@ export function mount(el, x, opts = {}) {
     const root = h('div')
     el.append(root)
     // `source` is the data tab a cross-table counts.
-    const tab = { name, root, closable, source, api: null }
+    const tab = { name, root, closable, source, api: null, seen: ++looks }
     tabs.push(tab)
     // Shown before it is built, so it can measure itself.
     for (const t of tabs) t.root.hidden = t !== tab
@@ -3310,6 +3352,9 @@ export function mount(el, x, opts = {}) {
         for (const t of crossTabs()) if (tabs[active] === t) t.api.update()
       },
       openCross: allowCross ? (config) => addCross(tab, config) : null,
+      showCross: (setup) => showCross(tab, setup),
+      crossTables: () => crossTabs().sort((a, b) => b.seen - a.seen)
+        .map((t) => ({ name: t.name, setup: t.api.setup(), bins: t.api.config().bins })),
       onRename: (from, to) => { for (const t of crossTabs()) t.api.renameField(from, to) },
     })
     el.plank = tab.api
@@ -3319,16 +3364,17 @@ export function mount(el, x, opts = {}) {
 
   // A cross-table of a data tab's rows, in its own tab; the same one again is
   // shown rather than made twice.
+  const findCross = (source, config) => tabs.findIndex((t) => {
+    if (t.source !== source) return false
+    const c = t.api.config()
+    const bins = config.bins || []
+    // Counts and shares have no value column, whatever was last chosen there.
+    return ['rows', 'cols', 'show'].every((k) => (c[k] || null) === (config[k] || null)) &&
+      (!config.value || c.value === config.value) &&
+      c.bins.every((bin, k) => !bin || !bins[k] || bin === bins[k])
+  })
   const addCross = (source, config) => {
-    const same = tabs.findIndex((t) => {
-      if (t.source !== source) return false
-      const c = t.api.config()
-      const bins = config.bins || []
-      // Counts and shares have no value column, whatever was last chosen there.
-      return ['rows', 'cols', 'show'].every((k) => (c[k] || null) === (config[k] || null)) &&
-        (!config.value || c.value === config.value) &&
-        c.bins.every((bin, k) => !bin || !bins[k] || bin === bins[k])
-    })
+    const same = findCross(source, config)
     if (same >= 0) {
       activate(same)
       return tabs[same].api
@@ -3352,11 +3398,38 @@ export function mount(el, x, opts = {}) {
         Object.assign(tab, { name, title })
         renderTabs()
       },
-      onShown: () => { if (tabs[active] === tab) tellShown() },
+      onShown: () => {
+        if (tabs[active] === tab) tellShown()
+        source.api.updateViewLabel()
+      },
+      saveView: (name) => {
+        const index = tabs.filter((t) => t.source === source && t.api).sort((a, b) => b.seen - a.seen).indexOf(tab)
+        activate(tabs.indexOf(source))
+        source.api.saveCross({
+          index, name,
+          saved: (as) => {
+            activate(tabs.indexOf(tab))
+            notify(`Saved '${as}' under Views, with this cross-table.`)
+          },
+        })
+      },
     })
     el.plank = tab.api
     renderTabs()
     return tab.api
+  }
+  // A view's cross-table. The next view with one uses the same tab again,
+  // rather than leaving a tab behind for each view opened.
+  const showCross = async (source, setup) => {
+    const same = findCross(source, setup)
+    const k = same >= 0 ? same : tabs.findIndex((t) => t.source === source && t.byView)
+    if (k < 0) {
+      const api = addCross(source, setup)
+      tabs[active].byView = true
+      return api.ready
+    }
+    activate(k)
+    return tabs[k].api.use(setup)
   }
 
   const closeTab = (k) => {
@@ -3369,6 +3442,7 @@ export function mount(el, x, opts = {}) {
       gone.root.remove()
       tabs.splice(tabs.indexOf(gone), 1)
     }
+    if (tabs.includes(t.source)) t.source.api.updateViewLabel()
     active = -1
     // Stay on the tab in view if it is still there; from a cross-table, go back to its data.
     const next = tabs.includes(open) ? open : tabs.includes(t.source) ? t.source : tabs[Math.min(k, tabs.length - 1)]

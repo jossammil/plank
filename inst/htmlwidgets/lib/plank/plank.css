@@ -1210,6 +1210,20 @@ select.pqv-input {
   font-size: 12px;
 }
 
+.pqv-views-cross {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px 6px;
+  color: var(--pqv-muted);
+  font-size: 12px;
+}
+
+.pqv-views-cross select {
+  flex: 1;
+  min-width: 0;
+}
+
 .pqv-mark-confirm .pqv-link + .pqv-link {
   margin-left: 10px;
 }

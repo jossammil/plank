@@ -11,7 +11,8 @@ plank_view(
   counts = NULL,
   pin = NULL,
   summary = NULL,
-  calculated = NULL
+  calculated = NULL,
+  cross_table = NULL
 )
 }
 \arguments{
@@ -44,6 +45,22 @@ of formulas in the viewer's query syntax, such as
 the other arguments like any column, and follow the starting columns when
 \code{columns} is \code{NULL}. The browser works them out when the view is used, so
 your data in R does not change.}
+
+\item{cross_table}{A cross-table that opens in its own tab when the view is
+used, and follows the view's filters: one or two column names, for the
+rows and columns, or a list with any of these:
+\itemize{
+\item \code{rows}, \code{columns}: the two columns; \code{columns} may be left out.
+\item \code{show}: \code{"count"} (the default), \code{"row"}, \code{"column"} or \code{"all"} for the
+share of the row, the column or every row, or \code{"mean"}, \code{"median"},
+\code{"sum"}, \code{"min"} or \code{"max"} of \code{value}, a number column.
+\item \code{rows_by}, \code{columns_by}: how numbers and dates are grouped: \code{"value"},
+\code{"range"}, \code{"hour"}, \code{"day"}, \code{"month"} or \code{"year"}.
+\item \code{totals}: \code{FALSE} leaves out the totals.
+\item \code{sort}: \code{"total"}, or the heading of a column, to order the rows by it,
+with \code{-} in front for the largest first. \code{"-rows"} turns their labels
+round.
+}}
 }
 \value{
 A \code{plank_view} object.
@@ -73,6 +90,9 @@ if (interactive()) {
         columns = c("mpg", "hp", "wt", "hp_per_ton"),
         calculated = c(hp_per_ton = "ROUND(hp / wt, 1)"),
         sort = "-hp_per_ton"
+      ),
+      "Mileage" = plank_view(
+        cross_table = list(rows = "cyl", columns = "gear", show = "mean", value = "mpg")
       )
     )
   )

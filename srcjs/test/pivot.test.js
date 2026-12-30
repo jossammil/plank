@@ -2,7 +2,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { buildColumn } from '../src/store.js'
 import { groupKey } from '../src/summary.js'
-import { buildPivot, sortPivotRows, cellFormat, pivotColumns, pivotText, pivotCondition, needsValue } from '../src/pivot.js'
+import {
+  buildPivot, sortPivotRows, cellFormat, pivotColumns, pivotText, pivotCondition, needsValue, cleanCross, orderFrom, sortText,
+} from '../src/pivot.js'
 
 const region = buildColumn('region', ['West', 'South', 'West', null, 'South', 'West', 'North', 'West'], { levels: ['North', 'South', 'West', 'Unused'] })
 const ok = buildColumn('ok', [true, false, false, true, false, null, true, true])
@@ -130,4 +132,34 @@ test('the condition behind a cell and a total', () => {
   assert.equal(pivotCondition(p, 2), "region = 'West'")
   assert.equal(pivotCondition(p, undefined, 0), 'ok = FALSE')
   assert.equal(pivotCondition(p), '')
+})
+
+test('a setup for a view: what it lacks is filled in, and what is wrong is dropped', () => {
+  const usual = { rows: 'a', cols: null, bins: [null, null], show: 'count', value: null, totals: true, sort: 'rows' }
+  assert.deepEqual(cleanCross({ rows: 'a' }), usual)
+  assert.deepEqual(cleanCross({ rows: 'a', cols: '', bins: ['week', 3], show: 'average', value: 'b', totals: 'no', sort: 5 }), usual)
+  assert.deepEqual(cleanCross({ rows: 'a', bins: 'month' }), usual)
+  const full = { rows: 'a', cols: 'b', bins: ['month', null], show: 'median', value: 'c', totals: false, sort: '-West' }
+  assert.deepEqual(cleanCross(full), full)
+  assert.equal(cleanCross({ ...full, show: 'row' }).value, null, 'a share has no value column')
+  for (const bad of [null, 'a', [], {}, { rows: '' }, { cols: 'a' }]) assert.equal(cleanCross(bad), null)
+})
+
+test('the order of a setup goes by headings, so it outlives the group numbers', () => {
+  const p = buildPivot(all, groupKey(region), groupKey(ok), 'count')
+  const id = (label) => p.cols.find((b) => p.colKey.label(b) === label)
+  for (const [text, order] of [
+    ['rows', { by: 'key', dir: 'asc' }], ['-rows', { by: 'key', dir: 'desc' }], ['-total', { by: 'total', dir: 'desc' }],
+    ['TRUE', { by: id('TRUE'), dir: 'asc' }], ['-NA', { by: id('NA'), dir: 'desc' }],
+  ]) {
+    assert.deepEqual(orderFrom(text, p), order)
+    assert.equal(sortText(order, p), text)
+  }
+  assert.deepEqual(orderFrom('-Gone', p), { by: 'key', dir: 'asc' })
+  assert.deepEqual(orderFrom('TRUE', buildPivot(all, groupKey(region), null, 'count')), { by: 'key', dir: 'asc' })
+  // a heading that starts with a minus is itself first
+  const t = buildColumn('t', [-5, 5, -5, 5, -5, 5, 5, 5])
+  const q = buildPivot(all, groupKey(region), groupKey(t, 'value'), 'count')
+  const minus = q.cols.find((b) => q.colKey.label(b) === '-5')
+  if (minus !== undefined) assert.deepEqual([orderFrom('-5', q), orderFrom('--5', q)], [{ by: minus, dir: 'asc' }, { by: minus, dir: 'desc' }])
 })

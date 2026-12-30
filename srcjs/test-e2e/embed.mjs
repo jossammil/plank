@@ -224,6 +224,11 @@ check('the function onChange returns stops it', await p.evaluate(async (table) =
       const v = Plank.mount(el, {}, { remember: false, ...opts })
       await v.openTable(table, { name: 't' })
       out.buttons.push(crossBtn(el))
+      // a view with a cross-table opens only its rows where there are none
+      const { views } = el.querySelector('.pqv').plank
+      views.save('v', { rows: 'team', cols: 'won' })
+      await views.apply('v')
+      out.opened = (out.opened || []).concat(v.tabs.length)
       v.destroy()
       el.remove()
     }
@@ -260,6 +265,7 @@ check('the function onChange returns stops it', await p.evaluate(async (table) =
     return out
   })
   check('crossTable follows allowOpen unless given', e.buttons, [0, 1, 1, 0])
+  check('and so do the cross-tables of views', e.opened, [1, 2, 2, 1])
   check('a cross-table is a tab of its own kind', [e.tabs, e.active], [[{ name: 'games', closable: true, kind: 'table' }, { name: 'other', closable: true, kind: 'table' }, { name: 'team × won', closable: true, kind: 'crossTable' }], 2])
   check('getView is null there: its rows are not rows of the data', e.view, null)
   check('getColumns and getRows give the figures', [e.columns, e.rows.rows, e.rows.total],

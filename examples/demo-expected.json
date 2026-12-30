@@ -440,6 +440,11 @@
   "updated_dst_hour": 7,
   "visit_months": 37,
   "view_older_west": 9513,
+  "view_cross": {
+    "rows": 38775,
+    "order": ["Midwest", "West", "Northeast", "South"],
+    "totals": [62966.6, 62569.12, 62527.24, 61871.36]
+  },
   "view_per_year": 41704,
   "view_per_year_first": "R035238",
   "view_older_west_first": "R048742",
