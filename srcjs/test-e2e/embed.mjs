@@ -114,6 +114,59 @@ await p.evaluate(() => window.vb.clearSaved())
 check('clearSaved clears its own prefix only', await keys(), ['plank.theme'])
 check('clearSaved resets the open tabs (font back to the default)', await p.evaluate(() => document.querySelector('#b .pqv').dataset.font), 'mono')
 
+// ---- what is on screen: getView, getColumns, getRows, onChange ----------------
+await p.evaluate((table) => {
+  const el = document.createElement('div')
+  el.className = 'box'
+  document.body.append(el)
+  window.vd = Plank.mount(el, { title: 'D' }, { remember: false, allowOpen: false })
+  window.shown = []
+  window.stop = window.vd.onChange((s) => window.shown.push(s))
+  window.before = [window.vd.getView(), window.vd.getColumns(), window.vd.getRows()]
+  return window.vd.openTable({ ...table, types: { id: 'integer' } }, { name: 'people' })
+}, TABLE)
+const lastShown = (want) => p.waitForFunction((w) => {
+  const s = window.shown.at(-1)
+  return s !== undefined && JSON.stringify(s && { rows: s.rows, columns: s.columns }) === w
+}, JSON.stringify(want)).then(() => true, () => false)
+check('before a table is open, what is shown is null', await p.evaluate(() => window.before), [null, null, null])
+check('onChange hears the table being drawn', await lastShown({ rows: 3, columns: ['id', 'name', 'score'] }), true)
+check('getColumns names and types the columns', await p.evaluate(() => window.vd.getColumns().map((c) => [c.name, c.type, c.marker])),
+  [['id', 'integer', false], ['name', 'text', false], ['score', 'number', false]])
+await p.evaluate(() => window.vd.viewer.addWhere('id >= 2'))
+check('onChange hears a filter', await lastShown({ rows: 2, columns: ['id', 'name', 'score'] }), true)
+const d = await p.evaluate(() => {
+  const view = window.vd.getView()
+  const rows = window.vd.getRows()
+  view[0] = 99 // a copy: the viewer's own is untouched
+  return { view: Array.from(window.vd.getView()), typed: view instanceof Uint32Array, rows, one: window.vd.getRows({ start: 1, limit: 1 }).rows, total: window.shown.at(-1).total }
+})
+check('getView is the filtered rows, as a copy', [d.view, d.typed, d.total], [[1, 2], true, 3])
+check('getRows gives their values', [d.rows.columns, d.rows.rows, d.rows.total], [['id', 'name', 'score'], [[2, 'bob', null], [3, 'cy', 4]], 2])
+check('getRows takes a slice', d.one, [[3, 'cy', 4]])
+check('getRows can be opened again', await p.evaluate(async () => {
+  await window.vd.openTable(window.vd.getRows(), { name: 'copy' })
+  return [window.vd.getColumns().map((c) => c.type), window.vd.getRows().rows]
+}), [['integer', 'text', 'integer'], [[2, 'bob', null], [3, 'cy', 4]]])
+check('onChange hears a new tab', await p.waitForFunction(() => window.shown.at(-1).name === 'copy').then(() => true, () => false), true)
+await p.evaluate(() => window.vd.activate(0))
+check('onChange hears a tab chosen', await p.waitForFunction(() => window.shown.at(-1).name === 'people').then(() => true, () => false), true)
+check('closing the last tab reports null', await p.evaluate(async () => {
+  window.vd.closeTab(1)
+  window.vd.closeTab(0)
+  await new Promise((r) => setTimeout(r, 200))
+  return [window.shown.at(-1), window.vd.getView()]
+}), [null, null])
+check('the function onChange returns stops it', await p.evaluate(async (table) => {
+  const n = window.shown.length
+  window.stop()
+  await window.vd.openTable(table, { name: 'again' })
+  await new Promise((r) => setTimeout(r, 200))
+  const same = window.shown.length === n
+  window.vd.destroy()
+  return same
+}, TABLE), true)
+
 // ---- default storage and the 0.14 shell still work ----------------------------
 const c = await p.evaluate(async () => {
   const el = document.getElementById('c')

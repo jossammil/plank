@@ -1,7 +1,9 @@
 // Tables an embedding page hands to Plank directly (viewer.openTable), so it
-// need not write them as parquet or CSV first. Pure: tested in test/table.test.js.
+// need not write them as parquet or CSV first, and the ones it takes back out
+// (viewer.getRows). Pure: tested in test/table.test.js.
 
 import { inferColumn } from './import.js'
+import { cellValue } from './csv.js'
 
 const TYPES = new Set(['text', 'number', 'integer', 'boolean', 'date', 'datetime'])
 
@@ -109,4 +111,37 @@ export function tableToColumns(table, opts = {}) {
     }
     return typedColumn(name, c.values, type)
   })
+}
+
+/** A store column's type, by the names openTable() takes. */
+export function columnType(col) {
+  if (col.type === 'number') return col.integer ? 'integer' : 'number'
+  return col.type === 'date' || col.type === 'datetime' || col.type === 'boolean' ? col.type : 'text'
+}
+
+/**
+ * The rows on screen as plain values, in the form openTable() takes: numbers
+ * and booleans as they are, dates and times as text, null where missing.
+ * @param {object[]} cols store columns, in display order
+ * @param {Uint32Array} view row numbers, in display order
+ * @param {object} [opts] { start = 0, limit = 1000 }
+ * @returns {{ columns: string[], types: Object<string, string>, rows: any[][], start: number, total: number }}
+ */
+export function viewRows(cols, view, opts = {}) {
+  const whole = (v, otherwise) => (Number.isFinite(+v) && v !== null && v !== '' ? Math.max(0, Math.floor(+v)) : v === Infinity ? Infinity : otherwise)
+  const start = Math.min(whole(opts.start, 0), view.length)
+  const end = Math.min(view.length, start + whole(opts.limit, 1000))
+  const value = (col, i) => {
+    if (col.isNull[i]) return null
+    if (col.type === 'number') return col.num[i]
+    if (col.type === 'boolean') return col.num[i] !== 0
+    return cellValue(col, i)
+  }
+  const rows = []
+  for (let r = start; r < end; r++) rows.push(cols.map((col) => value(col, view[r])))
+  return {
+    columns: cols.map((c) => c.name),
+    types: Object.fromEntries(cols.map((c) => [c.name, columnType(c)])),
+    rows, start, total: view.length,
+  }
 }

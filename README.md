@@ -382,6 +382,10 @@ const viewer = Plank.mount(element, { title: 'Results', theme: 'dark', minimal: 
 })
 await viewer.openTable({ columns: ['id', 'name'], rows: [[1, 'ann'], [2, 'bob']] }, { name: 'People' })
 await viewer.openFiles([file])   // CSV, TSV, .xlsx or parquet File objects, as tabs
+viewer.getColumns()              // [{ name, type, label, marker }], as shown
+viewer.getView()                 // Uint32Array of 0-based row numbers, filtered and sorted
+viewer.getRows({ limit: 500 })   // { columns, types, rows, start, total }
+const stop = viewer.onChange((shown) => {}) // filters, sort, columns or tab changed
 viewer.setTheme('classic')       // or 'dark', 'auto', 'modern', 'vintage', 'starship'
 viewer.setMinimal(false)
 viewer.storedItems()             // [{ key, bytes }] under the prefix
@@ -401,6 +405,14 @@ viewer.destroy()
   `integer`, `boolean`, `date` and `datetime`. Without a type, numbers,
   booleans and `Date` values keep their type and anything else is text;
   `infer: true` types text columns the way an opened CSV file is typed.
+- **What is on screen:** `getView()`, `getColumns()` and `getRows()` describe
+  the open tab after its filters, search, sort and column choices, and are
+  `null` until a table is drawn. `getRows({ start, limit })` gives up to 1,000
+  rows unless you ask for more, with numbers and booleans as they are, dates
+  as text and `null` where missing; `openTable()` takes what it returns.
+  `onChange(fn)` calls `fn({ tab, name, columns, rows, total })` shortly after
+  any of that changes (`fn(null)` when no table is open) and returns a
+  function that stops it. (New in 0.16.)
 - **Storage:** every key starts with `storagePrefix`, so apps on one site
   never read or clear each other's settings. `Plank.storedItems({ prefix })`
   and `Plank.clearStored({ prefix })` do the same without a viewer.

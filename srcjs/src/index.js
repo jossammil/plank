@@ -3,7 +3,7 @@
 import { h, debounce, idle, COPY_ICON } from './dom.js'
 import { createStore, storedItems, clearStored } from './storage.js'
 import { decodeBase64, openDataset, datasetFromColumns } from './load.js'
-import { tableToColumns } from './table.js'
+import { columnType, tableToColumns, viewRows } from './table.js'
 import { ui, localBadge } from './ui.js'
 import { computeView, emptySpec, isActive, hasOptions, compileRegex } from './filters.js'
 import { parseQuery, compileQuery, evaluateQuery, resolveColumn, QueryError } from './query.js'
@@ -143,8 +143,9 @@ const prefsOf = (store) => ({
  * One viewer: a dataset with its toolbar, column list and table.
  * @param {HTMLElement} el the viewer's root element
  * @param {object} x payload from R: { data, meta, columns, digits, title, theme, font, where, top_offset }
- * @param {object} [ctx] from the shell: { standalone, widgetId(), source, openFile }. `source` is a file
- *   opened in the browser: { ds, size, name, fp }.
+ * @param {object} [ctx] from the shell: { standalone, widgetId(), source, openFile, onShown() }. `source`
+ *   is a file opened in the browser: { ds, size, name, fp }. `onShown` runs when the rows or columns
+ *   shown change.
  */
 function mountInstance(el, x, ctx = {}) {
   const t0 = performance.now()
@@ -466,6 +467,7 @@ function mountInstance(el, x, ctx = {}) {
       viewLabelSoon()
       shinySoon()
       recordSoon()
+      if (ctx.onShown) ctx.onShown()
     }
     const recomputeSoon = debounce(recompute, 90)
     let counts = null
@@ -2437,8 +2439,8 @@ const TAB_OPTIONS = ['digits', 'theme', 'font', 'controls', 'minimal', 'top_offs
  * @param {HTMLElement} el the htmlwidget element, or any element to fill
  * @param {object} [x] payload from R (or { title, theme, font, controls, minimal, digits })
  * @param {object} [opts] { storagePrefix: 'plank.', remember: true, allowOpen: true }
- * @returns {object} the viewer handle: { ready, openFiles, openTable, setTheme, setMinimal,
- *   tabs, active, activate, closeTab, clearSaved, destroy }
+ * @returns {object} the viewer handle: { ready, openFiles, openTable, getView, getColumns, getRows,
+ *   onChange, setTheme, setMinimal, tabs, active, activate, closeTab, clearSaved, destroy }
  */
 export function mount(el, x, opts = {}) {
   if (el.pqshell) el.pqshell.destroy()
@@ -2463,6 +2465,40 @@ export function mount(el, x, opts = {}) {
   let toastTimer = 0
 
   const currentRoot = () => (active >= 0 ? tabs[active].root : blank)
+
+  // What the open tab shows, for the embedding page: null until it is drawn.
+  const shownState = () => {
+    const s = active >= 0 && tabs[active].api ? tabs[active].api.state : null
+    return s && s.computed ? s : null
+  }
+  const getView = () => {
+    const s = shownState()
+    return s ? s.view.slice() : null
+  }
+  const getColumns = () => {
+    const s = shownState()
+    return s ? s.cols.map((c) => ({ name: c.name, type: columnType(c), label: c.label || null, marker: !!c.marker })) : null
+  }
+  const getRows = (o = {}) => {
+    const s = shownState()
+    return s ? viewRows(s.cols, s.view, o || {}) : null
+  }
+  const listeners = new Set()
+  const shownSoon = debounce(() => {
+    const s = shownState()
+    const what = s && {
+      tab: active, name: tabs[active].name, columns: s.cols.map((c) => c.name),
+      rows: s.view.length, total: tabs[active].api.ds ? tabs[active].api.ds.n : s.view.length,
+    }
+    // One listener's mistake must not keep the others from hearing.
+    for (const fn of Array.from(listeners)) try { fn(what) } catch (err) { console.error(err) }
+  }, 60)
+  const tellShown = () => { if (listeners.size) shownSoon() }
+  const onChange = (fn) => {
+    if (typeof fn !== 'function') throw new Error('onChange needs a function.')
+    listeners.add(fn)
+    return () => { listeners.delete(fn) }
+  }
   const tabOptions = () => {
     const o = {}
     for (const k of TAB_OPTIONS) if (x[k] !== undefined) o[k] = x[k]
@@ -2538,6 +2574,7 @@ export function mount(el, x, opts = {}) {
     if (api && api.refreshLook) api.refreshLook()
     el.plank = api
     renderTabs()
+    tellShown()
   }
 
   const addTab = (name, data, source, closable) => {
@@ -2562,6 +2599,7 @@ export function mount(el, x, opts = {}) {
       store,
       override,
       clearSaved: () => clearSaved(),
+      onShown: () => { if (tabs[active] === tab) tellShown() },
     })
     el.plank = tab.api
     renderTabs()
@@ -2576,7 +2614,10 @@ export function mount(el, x, opts = {}) {
     tabs.splice(k, 1)
     active = -1
     if (tabs.length) activate(Math.min(k, tabs.length - 1))
-    else showBlank()
+    else {
+      showBlank()
+      tellShown()
+    }
   }
 
   const openFiles = async (files) => {
@@ -2747,6 +2788,8 @@ export function mount(el, x, opts = {}) {
     activate, closeTab, openFile, openFiles, notify,
     destroy() {
       for (const t of tabs) t.api.destroy()
+      listeners.clear()
+      shownSoon.cancel()
       if (blankBadge) blankBadge.destroy()
       clearTimeout(toastTimer)
       document.removeEventListener('keydown', onBlankKey)
@@ -2779,6 +2822,12 @@ export function mount(el, x, opts = {}) {
     openFile: () => { if (allowOpen) openFile() },
     openFiles,
     openTable,
+    /** What the open tab shows, after its filters, search and sort: null until it is drawn. */
+    getView,
+    getColumns,
+    getRows,
+    /** Calls fn when that changes; returns a function that stops it. */
+    onChange,
     setTheme,
     setMinimal,
     clearSaved: (o = {}) => clearSaved({ confirm: false, ...o }),
