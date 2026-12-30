@@ -2034,6 +2034,90 @@ select.pqv-input {
   display: none;
 }
 
+/* ---- QR code --------------------------------------------------------------- */
+
+.pqv-qr {
+  max-width: calc(100% - 8px);
+}
+
+.pqv-qr:focus {
+  outline: none;
+}
+
+.pqv-qr-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 8px 12px 12px;
+  overflow: auto;
+}
+
+/* The codes keep their white margin on every theme: cameras need it. */
+.pqv-qr canvas {
+  flex: none;
+  align-self: center;
+  border-radius: 4px;
+  image-rendering: pixelated;
+}
+
+.pqv-qr-side {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  max-width: 340px;
+}
+
+.pqv-qr-wide .pqv-qr-body {
+  flex-direction: row;
+}
+
+.pqv-qr-wide canvas.pqv-qr-code {
+  align-self: flex-start;
+}
+
+.pqv-qr-wide .pqv-qr-side {
+  width: 230px;
+}
+
+.pqv-qr-about {
+  font-variant-numeric: tabular-nums;
+}
+
+.pqv-qr-moving,
+.pqv-qr-moving > span {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.pqv-qr-moving {
+  gap: 4px 10px;
+}
+
+.pqv-qr-foot {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--pqv-line);
+  color: var(--pqv-muted);
+  font-size: 12px;
+}
+
+.pqv-qr-wide .pqv-qr-foot {
+  flex-direction: column;
+}
+
+.pqv-qr-foot canvas.pqv-qr-opener {
+  align-self: flex-start;
+}
+
+.pqv-qr [hidden] {
+  display: none;
+}
+
 /* ---- undo / redo ----------------------------------------------------------- */
 
 .pqv-undo {

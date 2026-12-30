@@ -1,0 +1,12 @@
+{
+  "from": "https://github.com/jossammil/twiddle, web/clip",
+  "commit": "f9555d8e13b4405b43e23548a44e98c0709e84e5",
+  "dirty": false,
+  "files": [
+    "src/clipcode.js",
+    "src/qr.js",
+    "vendor/qrcodegen.js",
+    "test/vectors.json",
+    "PROTOCOL.md"
+  ]
+}

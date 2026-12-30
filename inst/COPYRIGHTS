@@ -10,6 +10,8 @@ writes). Each is distributed under the MIT License, reproduced below.
   https://github.com/101arrowz/fflate
 - fzstd 0.1.1 (zstd decompression), Copyright (c) 2020 Arjun Barrett,
   https://github.com/101arrowz/fzstd
+- QR Code generator library, commit 9a217d4, Copyright (c) Project Nayuki,
+  https://www.nayuki.io/page/qr-code-generator-library
 
 The MIT License (MIT)
 

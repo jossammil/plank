@@ -263,6 +263,7 @@ plank(my_data, formats = list(income = list(decimals = 2, big_mark = TRUE)))
   | R data (.rds) | `readRDS()` gives back integers, factors, Dates and date-times in their time zone |
   | Parquet | Snappy-compressed and typed; date-times are stored as UTC instants |
   | Clipboard | Tab-separated with a header row, ready to paste into a spreadsheet |
+  | QR code | The same text, for a phone's camera (see below) |
 
   **Missing values as** (Empty, NA, NULL or your own text) sets what CSV,
   Excel and the clipboard write for missing values; R data and parquet keep
@@ -276,6 +277,21 @@ plank(my_data, formats = list(income = list(decimals = 2, big_mark = TRUE)))
   my_data$review <- NA
   my_data$review[marks$row] <- marks$review
   ```
+- **QR codes: text to a phone without a network.** Press `Q` to show the
+  selected cells as a QR code, or the whole filtered table when nothing is
+  selected; **Export** has it too.
+  - **Any phone:** point the camera at the code and open the link. The page
+    shows the text with a **Copy** button. The text is in the part of the link
+    after the `#`, which browsers do not send to the website.
+  - **Longer text** plays as moving codes. A small code beside them opens the
+    page, which then reads them with the phone's camera. It can miss some and
+    still finish. Choose Slow, Normal or Fast to suit the phone.
+  - **[Twiddle](https://github.com/jossammil/twiddle)** on an iPhone reads
+    either kind: Aa, then Scan.
+  - **Plain text, without a link** makes a code that holds only the text (up
+    to 1,000 bytes), for scanners that just show it.
+  - Text that would take minutes to scan is refused: about 400 KB once
+    compressed. Filter it or select less.
 - **Undo and redo.** The two arrow buttons (or Ctrl/⌘+Z and Shift+Ctrl/⌘+Z
   outside a text box) step back and forward through changes to the columns
   and their order, filters, search, WHERE query, sort and marker columns.
@@ -354,6 +370,7 @@ Click a cell, or focus the table and press an arrow key, for a cell cursor.
 | Enter | Row panel for the cursor's row |
 | Ctrl/⌘ K | Command palette: type to run any action, go to, sort or filter any column, switch views or themes, or go to a row number |
 | `/` `W` `C` `K` `S` `E` `V` `A` | Search, WHERE, columns, Counts, Summary row, Export, Views, Appearance |
+| `Q` | QR code of the selected cells, or of the whole table |
 | `M` `O` `G` `?` | Minimal view, open a file, go to a row, list every shortcut |
 | Ctrl/⌘ Z, Shift Ctrl/⌘ Z | Undo, redo |
 
@@ -440,6 +457,7 @@ const viewer = Plank.mount(element, { title: 'Results', theme: 'dark', minimal: 
   remember: true,                // false: save nothing; what you pass in always applies
   allowOpen: false,              // hide "+", the Open button and the O key; ignore dropped files
   crossTable: true,              // offer cross-tables, which open in tabs (default: same as allowOpen)
+  qrCode: false,                 // leave out QR codes (default: true)
 })
 await viewer.openTable({ columns: ['id', 'name'], rows: [[1, 'ann'], [2, 'bob']] }, { name: 'People' })
 await viewer.openFiles([file])   // CSV, TSV, .xlsx or parquet File objects, as tabs
@@ -499,8 +517,10 @@ update each part, the libraries it uses and how to debug it:
 
 The browser code lives in `srcjs/` and is bundled with
 [hyparquet](https://github.com/hyparam/hyparquet),
-[hyparquet-writer](https://github.com/hyparam/hyparquet-writer) and
-[fflate](https://github.com/101arrowz/fflate) (gzip), all MIT-licensed (see
+[hyparquet-writer](https://github.com/hyparam/hyparquet-writer),
+[fflate](https://github.com/101arrowz/fflate) (gzip) and
+[QR Code generator](https://www.nayuki.io/page/qr-code-generator-library),
+all MIT-licensed (see
 `inst/COPYRIGHTS`), into
 `inst/htmlwidgets/lib/plank/plank-core.js`. The bundle is committed, so
 Node is only needed to change the JavaScript.

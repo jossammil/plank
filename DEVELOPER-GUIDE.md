@@ -268,6 +268,7 @@ the same function (`datasetFromColumns` in `load.js`).
 | `crosstab.js` + `pivot.js` | A cross-table tab (UI) and its pure counting: `buildPivot`, sorting, text and the WHERE condition behind each cell. It reads its data tab through a few functions on that tab's viewer (`fields`, `getCol`, `addWhere`...), and the shell tells it when the rows there change |
 | `figures.js` | The summary row's figures: one number for a column over a view → `columnFigure`, and its text (pure functions). `grid.js` draws the row (`buildFoot`, `setFigure`); `index.js` works the figures out in short slices |
 | `detail.js` | The row panel |
+| `qrpanel.js` | The QR code window. `openQR` in `index.js` makes the text; the format and the drawing are Twiddle's, in `vendor/clip` (below) |
 | `markers.js` | Marker columns (Mark) and how they are saved |
 | `calc.js` | Calculated columns: reads a formula, builds its column, saves formulas, and says which formulas need which columns (pure functions). `index.js` keeps the list (`calcs`), works a column out when first needed (`workOut`) or again when what it uses changes (`recalculate`), and draws the panel |
 | `views.js` | Saved views: build, compare, store, R code |
@@ -317,8 +318,8 @@ the same function (`datasetFromColumns` in `load.js`).
   - `plank.migrated`: written once old `pqview.*` keys have been copied
     (only when there were any). Clearing keeps it.
 - **The embedding API** (`mount(el, x, opts)` in `index.js`, documented in
-  the README): `opts` sets the storage prefix, `remember`, `allowOpen`
-  and `crossTable`;
+  the README): `opts` sets the storage prefix, `remember`, `allowOpen`,
+  `crossTable` and `qrCode`;
   the returned handle opens files and tables, says what is on screen
   (`getView`, `getColumns`, `getRows`, `onChange`; `viewRows` in `table.js`
   makes the values), sets the theme and minimal view (an `override` shared
@@ -375,8 +376,16 @@ Suggests packages are optional: code that needs one checks
 |---|---|---|
 | hyparquet | ^1.33.0 | Reading parquet in the browser (footer, columns, snappy) |
 | hyparquet-writer | 0.18.0 | The parquet export |
-| fflate | 0.8.3 | gzip pages in parquet; unzipping .xlsx files the reader opens |
+| fflate | 0.8.3 | gzip pages in parquet; unzipping .xlsx files the reader opens; making the text of QR codes smaller |
 | fzstd | 0.1.1 | zstd pages in parquet (polars, DuckDB files) |
+
+**Copied in, not from npm:** `srcjs/vendor/clip` holds the QR code format from
+[Twiddle](https://github.com/jossammil/twiddle) (`web/clip`), whose web page and
+iPhone app read the codes, and Project Nayuki's QR Code generator. Change them
+there, then run `node tools/sync-clip.mjs` in `srcjs` (it looks in
+`../../twiddle`, or `TWIDDLE_DIR`). `VERSION.json` says which commit they came
+from, and `PROTOCOL.md` describes the format. The page address is in the codes,
+so Twiddle's page has to stay where it is.
 
 All MIT. **Licence rule:** every bundled library must be listed in
 `inst/COPYRIGHTS`, named in the banner in `srcjs/build.mjs`, and credited
@@ -388,6 +397,7 @@ in DESCRIPTION's `Authors@R` (`ctb`, `cph`).
 |---|---|
 | esbuild | Bundling and minifying `src/` into `plank-core.js` |
 | playwright | Driving Chrome and WebKit in the end-to-end tests |
+| qr | Reading the QR codes back in the end-to-end tests |
 
 ### Browser features relied on
 
@@ -529,7 +539,7 @@ from `srcjs/`; commit `site/bench.json`.
 | JS unit | `srcjs/test/*.test.js` | `npm test` (node:test) | Pure logic: store, filters, query, CSV, exports, import, crypto, views, appearance, counts |
 | R | `tests/testthat/` | `devtools::test()` | Payload building, encoding, saving, views, encryption round trips |
 | End-to-end | `srcjs/test-e2e/e2e.mjs` | `npm run e2e` | The real page in Chrome / WebKit: filters, queries, exports, keyboard, tabs, password files... |
-| Embedding | `srcjs/test-e2e/embed.mjs` | `npm run e2e:embed` | `Plank.mount` options and handle on a plain page: storage prefix, `remember`, `allowOpen`, `crossTable`, `openTable`, `getView`, `getColumns`, `getRows`, `onChange`, `setTheme`, `clearSaved`, `Plank.ui` |
+| Embedding | `srcjs/test-e2e/embed.mjs` | `npm run e2e:embed` | `Plank.mount` options and handle on a plain page: storage prefix, `remember`, `allowOpen`, `crossTable`, `qrCode`, `openTable`, `getView`, `getColumns`, `getRows`, `onChange`, `setTheme`, `clearSaved`, `Plank.ui` |
 
 How the e2e test knows the right answers: `make-demo.R` applies the same
 filters in R and writes the counts to `examples/demo-expected.json`; the

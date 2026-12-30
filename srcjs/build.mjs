@@ -16,7 +16,7 @@ const result = await build({
   define: { __PLANK_VERSION__: JSON.stringify(version) },
   banner: {
     js: '/*! Plank viewer. Bundles hyparquet and hyparquet-writer (MIT, (c) Hyperparam) and ' +
-      'fflate and fzstd (MIT, (c) Arjun Barrett); see the COPYRIGHTS file of the plank R package. */',
+      'fflate and fzstd (MIT, (c) Arjun Barrett), and QR Code generator (MIT, (c) Project Nayuki); see the COPYRIGHTS file of the plank R package. */',
   },
   outfile: '../inst/htmlwidgets/lib/plank/plank-core.js',
   metafile: true,
