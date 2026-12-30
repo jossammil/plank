@@ -21,6 +21,7 @@ plank(
   font = c("mono", "sans", "serif"),
   controls = c("top", "bottom"),
   minimal = FALSE,
+  summary = FALSE,
   password = NULL,
   top_offset = 0,
   rownames = NULL,
@@ -36,7 +37,7 @@ plank(
 the path to a \code{.parquet} file. \code{NULL} makes a blank viewer that opens
 CSV, TSV, Excel and parquet files chosen or dropped by the reader (see
 \strong{Opening files} below); only \code{title}, \code{theme}, \code{font}, \code{controls},
-\code{minimal} and \code{top_offset} apply to it.}
+\code{minimal}, \code{summary = TRUE} and \code{top_offset} apply to it.}
 
 \item{columns}{Names of the columns shown at first. \code{NULL} shows the first
 ten; \code{character(0)} starts with none selected.}
@@ -99,6 +100,18 @@ browser.}
 \item{minimal}{Start in the minimal view, with only the table showing
 (its column filters included)? Readers switch it with the corner button
 above the row numbers or the \code{M} key, and their choice is remembered.}
+
+\item{summary}{Start with the \strong{summary row} showing: one figure per
+column, fixed at the foot of the table, over the rows the filters keep.
+\code{TRUE} gives the usual figures: the mean of a number column, the share
+that is \code{TRUE} of a logical one, the earliest date, and the number of
+distinct values of text and factors. A named character vector chooses
+some columns' figures, as in \code{c(income = "median", age = "max")}, from
+\code{"mean"}, \code{"median"}, \code{"sum"}, \code{"min"}, \code{"max"}, \code{"missing"},
+\code{"distinct"} and \code{"none"}; one that does not suit the column (the median
+of a text column) gives its usual figure. Missing values are left out.
+Readers switch the row with the \strong{Summary} button or the \code{S} key, and
+that choice is remembered.}
 
 \item{password}{Encrypt the data with this password (a string), or
 \code{TRUE} to be asked for it, so it does not sit in your script. See
@@ -170,9 +183,13 @@ maximum of a number column. It updates as the filters change. Click a
 row to show only that group, or \strong{Exclude} to hide it; both add a
 condition to the WHERE query, so undo or editing the query reverses
 them. The counts can be copied or saved as CSV.
-\item \strong{Views} saves the current columns, filters, search, WHERE query, sort
-and Counts settings under a name, in the reader's browser, and switches
-between saved views. Views passed from R with \code{views} are listed too,
+\item \strong{Summary} shows a row at the foot of the table with a figure for each
+column, over the rows the filters keep. Click a figure to see the
+column's others (mean, median, sum, minimum, maximum, missing, distinct)
+and choose one. It is never part of a copy or an export.
+\item \strong{Views} saves the current columns, filters, search, WHERE query, sort,
+Counts settings and summary row under a name, in the reader's browser, and
+switches between saved views. Views passed from R with \code{views} are listed too,
 and \strong{Copy as R code} writes \code{\link[=plank_view]{plank_view()}} code for the current
 state.
 \item Click a row number to open the row panel at the right: every column of
@@ -232,9 +249,9 @@ Shift+arrows, Shift+click or dragging select a block of cells, whose count,
 sum and mean appear beside the row count; Ctrl/Cmd+C copies the block
 (Ctrl/Cmd+Shift+C with the column names) and Enter opens the row panel.
 Single keys jump to the tools when the cursor is not in a text box: \code{/}
-search, \code{W} WHERE, \code{C} columns, \code{K} Counts, \code{E} Export, \code{V} Views, \code{A}
-Appearance, \code{M} minimal view, \code{O} open a file, \code{G} go to a row and \verb{?}
-lists them all. Ctrl/Cmd+K opens a command palette to run any action, go
+search, \code{W} WHERE, \code{C} columns, \code{K} Counts, \code{S} the summary row, \code{E}
+Export, \code{V} Views, \code{A} Appearance, \code{M} minimal view, \code{O} open a file, \code{G}
+go to a row and \verb{?} lists them all. Ctrl/Cmd+K opens a command palette to run any action, go
 to or sort by any column, or switch views and themes by typing.
 }
 

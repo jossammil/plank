@@ -121,6 +121,31 @@ test('R code for a view', () => {
   assert.equal(bare, 'plank_view(\n  columns = character(0)\n)')
 })
 
+test('a view keeps the summary row when it is on', () => {
+  const on = makeView('s', state({ summary: { age: 'median', gone: 'mean', region: 'average' } }))
+  assert.deepEqual(on.summary, { age: 'median' })
+  assert.equal(makeView('s', state()).summary, null)
+  assert.deepEqual(makeView('s', state({ summary: {} })).summary, {})
+  // Like the Counts panel, it is not part of what makes a view current by itself.
+  assert.equal(viewSignature(on), viewSignature(makeView('s', state())))
+  assert.match(describeView(on), /summary row/)
+  assert.deepEqual(parseSaved(serializeSaved([on]))[0].summary, { age: 'median' })
+  // From R: TRUE, a named list, an empty list, or left out.
+  assert.deepEqual(normalizeView({ name: 'x', summary: true }).summary, {})
+  assert.deepEqual(normalizeView({ name: 'x', summary: { a: 'sum' } }).summary, { a: 'sum' })
+  assert.deepEqual(normalizeView({ name: 'x', summary: [] }).summary, {})
+  assert.equal(normalizeView({ name: 'x' }).summary, null)
+  assert.equal(normalizeView({ name: 'x', summary: 'yes' }).summary, null)
+})
+
+test('R code for the summary row', () => {
+  const code = (summary, columns) => viewToR(makeView('', state({ columns, sort: [], specs: [], summary })), '')
+  assert.match(code({}, ['age']), /summary = TRUE\n/)
+  assert.match(code({ age: 'median' }, ['age']), /summary = c\(age = "median"\)/)
+  assert.match(code({ 'odd "name"': 'sum', 'if': 'min', '.2x': 'max', '.x': 'max' }, ['odd "name"', 'if', '.2x', '.x']),
+    /summary = c\("odd \\"name\\"" = "sum", "if" = "min", "\.2x" = "max", \.x = "max"\)/)
+})
+
 test('pinned columns are part of a view', () => {
   const v = makeView('p', state({ pinned: ['region', 'gone'] }))
   assert.deepEqual(v.pinned, ['region'])

@@ -1,7 +1,9 @@
 // Saved views: named states of the table (columns and their order, pinned
-// columns, column filters, search, WHERE query, sort and the Counts panel) that can be
-// switched between. Views are kept per data set in the browser, and a
+// columns, column filters, search, WHERE query, sort, the Counts panel and the
+// summary row) that can be switched between. Views are kept per data set in the browser, and a
 // report's author can add views from R (see plank_view()).
+
+import { FIGURES } from './figures.js'
 
 const SPEC_KEYS = ['na', 'min', 'max', 'minText', 'maxText', 'contains', 'mode', 'caseSensitive', 'bool', 'invert', 'join', 'paused']
 const SPEC_DEFAULT = {
@@ -45,7 +47,8 @@ export function specFromView(stored, col, emptySpec) {
 /**
  * Builds a view from the viewer's state.
  * @param {object} s { columns, specs: [name, spec][], colOf(name), search, searchRegex,
- *   searchInvert, where, whereInvert, sort: {name, dir}[], pinned: string[], counts }
+ *   searchInvert, where, whereInvert, sort: {name, dir}[], pinned: string[], counts,
+ *   summary: the summary row's chosen figures by column name, or null when it is off }
  */
 export function makeView(name, s) {
   const filters = []
@@ -68,7 +71,17 @@ export function makeView(name, s) {
       .map(([n, f]) => [n, { decimals: f.decimals ?? null, big: !!f.big }])
       .sort((a, b) => (a[0] < b[0] ? -1 : 1)),
     counts: s.counts ? cleanCounts(s.counts) : null,
+    summary: cleanSummary(s.summary, s.columns),
   }
+}
+
+// The summary row's figures: { income: 'median' }, or {} when each column
+// shows its usual one. Null leaves the row as it is.
+function cleanSummary(s, columns = null) {
+  if (s === true) return {}
+  if (!s || typeof s !== 'object' || Array.isArray(s)) return Array.isArray(s) && !s.length ? {} : null
+  return Object.fromEntries(Object.entries(s)
+    .filter(([name, stat]) => FIGURES.has(stat) && (!columns || columns.includes(name))))
 }
 
 // What the bars of the Counts panel measure. Left out when unset, so the
@@ -116,12 +129,14 @@ export function normalizeView(raw) {
       : null,
     counts: raw.counts == null ? null : cleanCounts(Array.isArray(raw.counts) || typeof raw.counts === 'string'
       ? { by: strings(raw.counts) } : raw.counts),
+    summary: cleanSummary(raw.summary),
   }
 }
 
 /**
  * What decides the rows and columns of a view, as text, so the current
- * state can be matched against saved views. The Counts panel is left out.
+ * state can be matched against saved views. The Counts panel and the summary
+ * row are left out.
  */
 export function viewSignature(v) {
   return JSON.stringify([
@@ -168,12 +183,18 @@ export function describeView(v) {
   if (v.pinned && v.pinned.length) parts.push(`${v.pinned.length} pinned`)
   if (v.sort.length) parts.push('sorted by ' + v.sort.map((s) => s.name + (s.dir === 'desc' ? ' ↓' : '')).join(', '))
   if (v.counts) parts.push('counts by ' + v.counts.by.join(' × '))
+  if (v.summary) parts.push('summary row')
   return parts.join(' · ') || 'no filters'
 }
 
 const rString = (s) => '"' + String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n')
   .replace(/\r/g, '\\r').replace(/\t/g, '\\t') + '"'
 const rVector = (xs) => (xs.length === 1 ? rString(xs[0]) : `c(${xs.map(rString).join(', ')})`)
+
+// A name in c(name = ...): as it is when R can read it, else quoted.
+const R_WORDS = new Set(['if', 'else', 'repeat', 'while', 'function', 'for', 'in', 'next', 'break', 'TRUE', 'FALSE', 'NULL',
+  'Inf', 'NaN', 'NA', 'NA_integer_', 'NA_real_', 'NA_character_', 'NA_complex_'])
+const rName = (s) => (/^(?:[A-Za-z]|\.(?![0-9]))[A-Za-z0-9._]*$/.test(s) && !R_WORDS.has(s) ? s : rString(s))
 
 /**
  * R code for plank_view() that reproduces a view: the column filters and
@@ -189,6 +210,10 @@ export function viewToR(v, where, name = '') {
   if (v.pinned && v.pinned.length) args.push(`pin = ${rVector(v.pinned)}`)
   if (v.sort.length) args.push(`sort = ${rVector(v.sort.map((s) => (s.dir === 'desc' ? '-' : '') + s.name))}`)
   if (v.counts) args.push(`counts = ${rVector(v.counts.by)}`)
+  if (v.summary) {
+    const chosen = Object.entries(v.summary)
+    args.push(`summary = ${chosen.length ? `c(${chosen.map(([name, stat]) => `${rName(name)} = ${rString(stat)}`).join(', ')})` : 'TRUE'}`)
+  }
   const code = `plank_view(\n  ${args.join(',\n  ')}\n)`
   return name ? `${rString(name)} = ${code}` : code
 }

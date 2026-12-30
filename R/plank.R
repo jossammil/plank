@@ -13,7 +13,7 @@
 #'   the path to a `.parquet` file. `NULL` makes a blank viewer that opens
 #'   CSV, TSV, Excel and parquet files chosen or dropped by the reader (see
 #'   **Opening files** below); only `title`, `theme`, `font`, `controls`,
-#'   `minimal` and `top_offset` apply to it.
+#'   `minimal`, `summary = TRUE` and `top_offset` apply to it.
 #' @param columns Names of the columns shown at first. `NULL` shows the first
 #'   ten; `character(0)` starts with none selected.
 #' @param title Optional title shown in the band above the toolbar. It is
@@ -65,6 +65,17 @@
 #' @param minimal Start in the minimal view, with only the table showing
 #'   (its column filters included)? Readers switch it with the corner button
 #'   above the row numbers or the `M` key, and their choice is remembered.
+#' @param summary Start with the **summary row** showing: one figure per
+#'   column, fixed at the foot of the table, over the rows the filters keep.
+#'   `TRUE` gives the usual figures: the mean of a number column, the share
+#'   that is `TRUE` of a logical one, the earliest date, and the number of
+#'   distinct values of text and factors. A named character vector chooses
+#'   some columns' figures, as in `c(income = "median", age = "max")`, from
+#'   `"mean"`, `"median"`, `"sum"`, `"min"`, `"max"`, `"missing"`,
+#'   `"distinct"` and `"none"`; one that does not suit the column (the median
+#'   of a text column) gives its usual figure. Missing values are left out.
+#'   Readers switch the row with the **Summary** button or the `S` key, and
+#'   that choice is remembered.
 #' @param top_offset Extra space in pixels above the top band when the viewer
 #'   fills a page of its own (a saved file or a browser tab), for example
 #'   `50` where browser chrome such as Safari's full-screen toolbar would
@@ -111,9 +122,13 @@
 #'   row to show only that group, or **Exclude** to hide it; both add a
 #'   condition to the WHERE query, so undo or editing the query reverses
 #'   them. The counts can be copied or saved as CSV.
-#' * **Views** saves the current columns, filters, search, WHERE query, sort
-#'   and Counts settings under a name, in the reader's browser, and switches
-#'   between saved views. Views passed from R with `views` are listed too,
+#' * **Summary** shows a row at the foot of the table with a figure for each
+#'   column, over the rows the filters keep. Click a figure to see the
+#'   column's others (mean, median, sum, minimum, maximum, missing, distinct)
+#'   and choose one. It is never part of a copy or an export.
+#' * **Views** saves the current columns, filters, search, WHERE query, sort,
+#'   Counts settings and summary row under a name, in the reader's browser, and
+#'   switches between saved views. Views passed from R with `views` are listed too,
 #'   and **Copy as R code** writes [plank_view()] code for the current
 #'   state.
 #' * Click a row number to open the row panel at the right: every column of
@@ -170,9 +185,9 @@
 #' sum and mean appear beside the row count; Ctrl/Cmd+C copies the block
 #' (Ctrl/Cmd+Shift+C with the column names) and Enter opens the row panel.
 #' Single keys jump to the tools when the cursor is not in a text box: `/`
-#' search, `W` WHERE, `C` columns, `K` Counts, `E` Export, `V` Views, `A`
-#' Appearance, `M` minimal view, `O` open a file, `G` go to a row and `?`
-#' lists them all. Ctrl/Cmd+K opens a command palette to run any action, go
+#' search, `W` WHERE, `C` columns, `K` Counts, `S` the summary row, `E`
+#' Export, `V` Views, `A` Appearance, `M` minimal view, `O` open a file, `G`
+#' go to a row and `?` lists them all. Ctrl/Cmd+K opens a command palette to run any action, go
 #' to or sort by any column, or switch views and themes by typing.
 #'
 #' @section Passwords:
@@ -223,6 +238,7 @@ plank <- function(data,
                    font = c("mono", "sans", "serif"),
                    controls = c("top", "bottom"),
                    minimal = FALSE,
+                   summary = FALSE,
                    password = NULL,
                    top_offset = 0,
                    rownames = NULL,
@@ -252,6 +268,7 @@ plank <- function(data,
     x <- list(theme = theme, font = font, controls = controls, top_offset = top_offset,
               digits = digits, minimal = minimal)
     if (!is.null(title)) x$title <- title
+    if (isTRUE(summary)) x$summary <- TRUE
     return(plank_widget(x, width, height, elementId))
   }
 
@@ -261,6 +278,7 @@ plank <- function(data,
   if (!is.null(counts) && !length(counts) %in% 1:2) {
     stop("`counts` takes one or two column names.", call. = FALSE)
   }
+  check_summary_arg(summary)
 
   enc <- encode_data(data, rownames = rownames, compression = compression)
   shown <- if (is.null(columns)) utils::head(enc$names, 10L) else columns
@@ -268,6 +286,7 @@ plank <- function(data,
   pin <- browser_pin(pin, enc$names, shown)
   formats <- browser_formats(formats, enc$names)
   if (!is.null(counts)) check_known(counts, enc$names, "counts")
+  summary <- browser_summary(summary, enc$names)
   views <- browser_views(views, enc$names, shown)
   if (length(enc$bytes) > max_bytes) {
     warning(
@@ -299,6 +318,7 @@ plank <- function(data,
   if (length(pin)) x$pin <- pin
   if (length(formats)) x$formats <- formats
   if (!is.null(counts)) x$counts <- as.list(counts)
+  if (!is.null(summary)) x$summary <- summary
   if (length(views)) x$views <- views
   if (!is.null(password)) x <- encrypt_payload(x, enc$bytes, read_password(password))
   plank_widget(x, width, height, elementId)

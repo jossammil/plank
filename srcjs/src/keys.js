@@ -17,6 +17,7 @@ export const SHORTCUTS = [
   ['where', 'W', 'WHERE query'],
   ['columns', 'C', 'Find a column in the column list'],
   ['counts', 'K', 'Counts panel'],
+  ['summary', 'S', 'Summary row: a figure for each column'],
   ['export', 'E', 'Export'],
   ['views', 'V', 'Views'],
   ['appearance', 'A', 'Appearance'],
@@ -42,7 +43,7 @@ export const GRID_KEYS = [
   ['Ctrl/⌘ Z, Shift+Ctrl/⌘ Z', 'Undo, redo'],
 ]
 
-const KEY_OF = { '/': 'search', w: 'where', c: 'columns', k: 'counts', e: 'export', v: 'views', a: 'appearance', m: 'minimal', o: 'open', g: 'goto', '?': 'help', ':': 'palette' }
+const KEY_OF = { '/': 'search', w: 'where', c: 'columns', k: 'counts', s: 'summary', e: 'export', v: 'views', a: 'appearance', m: 'minimal', o: 'open', g: 'goto', '?': 'help', ':': 'palette' }
 
 /** The key that triggers a shortcut, for button tooltips ("Export (E)"). */
 export const keyHint = (name) => {

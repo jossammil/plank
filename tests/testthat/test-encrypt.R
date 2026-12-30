@@ -11,7 +11,7 @@ test_that("a protected payload hides the data and everything about it", {
   skip_if_not_installed("openssl")
   df <- data.frame(id = 1:3, region = factor(c("West", "South", "West")), secret_col = c(1.5, NA, 3))
   w <- plank(df, title = "Mine", notes = "private note", where = "secret_col > 1",
-              views = list(V = plank_view(columns = "region")))
+              summary = c(secret_col = "median"), views = list(V = plank_view(columns = "region")))
   x <- encrypt_payload(w$x, encode_data(df)$bytes, "pw", iter = 1000L)
   json <- as.character(widget_json(x))
   for (leak in c("West", "South", "secret_col", "private note", "region")) {
@@ -24,6 +24,7 @@ test_that("a protected payload hides the data and everything about it", {
   back <- decrypt_payload(x, "pw")
   expect_identical(back$fields$notes, "private note")
   expect_identical(back$fields$where, "secret_col > 1")
+  expect_identical(back$fields$summary, list(secret_col = "median"))
   expect_identical(unlist(back$fields$meta$region$levels), c("South", "West"))
   path <- tempfile(fileext = ".parquet")
   on.exit(unlink(path))

@@ -112,3 +112,34 @@ test_that("the add-in reads a selected object or parquet path", {
   expect_identical(addin_data("head(df, 3)", e), head(iris, 3))
   expect_true(file.exists(system.file("rstudio", "addins.dcf", package = "plank")))
 })
+
+test_that("the summary row reaches the browser and is checked", {
+  json <- function(w) htmlwidgets:::toJSON(w$x)
+  expect_null(plank(mtcars)$x$summary)
+  expect_true(plank(mtcars, summary = TRUE)$x$summary)
+  expect_match(json(plank(mtcars, summary = TRUE)), '"summary":true', fixed = TRUE)
+  w <- plank(mtcars, summary = c(mpg = "median", cyl = "distinct"))
+  expect_identical(w$x$summary, list(mpg = "median", cyl = "distinct"))
+  expect_match(json(w), '"summary":{"mpg":"median","cyl":"distinct"}', fixed = TRUE)
+  expect_identical(plank(mtcars, summary = list(mpg = "median"))$x$summary, list(mpg = "median"))
+  expect_true(plank(NULL, summary = TRUE)$x$summary)
+
+  expect_error(plank(mtcars, summary = "median"), "named vector")
+  expect_error(plank(mtcars, summary = NA), "named vector")
+  expect_error(plank(mtcars, summary = c(mpg = "average")), "Unknown figure in `summary`: 'average'")
+  expect_error(plank(mtcars, summary = c(zz = "mean")), "Unknown column in `summary`: 'zz'")
+  expect_error(plank(mtcars, summary = c(mpg = "mean", mpg = "sum")), "names 'mpg' twice")
+
+  v <- plank(mtcars, views = list(
+    a = plank_view(summary = TRUE),
+    b = plank_view(summary = c(mpg = "max")),
+    c = plank_view(summary = FALSE)
+  ))$x$views
+  expect_identical(v[[1]], list(name = "a", summary = TRUE))
+  expect_identical(v[[2]], list(name = "b", summary = list(mpg = "max")))
+  expect_identical(v[[3]], list(name = "c"))
+  expect_error(plank(mtcars, views = list(a = plank_view(summary = c(zz = "max")))), "view 'a' `summary`")
+  expect_output(print(plank_view(summary = c(mpg = "max"))), "summary  mpg = max")
+  expect_output(print(plank_view(summary = TRUE)), "the usual figures")
+  expect_output(print(plank_view(summary = FALSE)), "starting columns")
+})

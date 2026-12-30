@@ -1424,6 +1424,151 @@ select.pqv-input {
   }
 }
 
+/* ---- summary row: a figure per column at the foot of the table ---- */
+
+.pqv-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  min-width: 100%;
+  border-top: 1px solid var(--pqv-line-strong);
+  border-bottom: 1px solid var(--pqv-line);
+  background: var(--pqv-head);
+}
+
+.pqv-foot[hidden] {
+  display: none;
+}
+
+.pqv-fcell {
+  flex: none;
+  border-right: 1px solid var(--pqv-line);
+}
+
+.pqv-fcell.pqv-hpin {
+  position: sticky;
+  z-index: 1;
+  background: var(--pqv-head);
+}
+
+.pqv-fcell.pqv-hpin-last {
+  border-right-color: var(--pqv-line-strong);
+}
+
+.pqv-foot.pqv-pinshadow .pqv-fcell.pqv-hpin-last {
+  box-shadow: 3px 0 4px -2px rgba(15, 23, 42, 0.18);
+}
+
+.pqv-fig {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: max(24px, var(--pqv-row-h, 26px));
+  margin: 0;
+  padding: 0 8px;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.pqv-fig:hover,
+.pqv-fig[aria-expanded="true"] {
+  background: var(--pqv-hover);
+}
+
+.pqv-fig:focus-visible {
+  outline: 2px solid var(--pqv-accent);
+  outline-offset: -2px;
+}
+
+.pqv-figname {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--pqv-muted);
+  font-size: 10px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.pqv-figval {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.pqv-fignum {
+  justify-content: space-between;
+}
+
+.pqv-figmenu {
+  justify-content: flex-end;
+  color: var(--pqv-muted);
+  font-weight: 600;
+}
+
+.pqv-figpop {
+  min-width: 210px;
+}
+
+.pqv-figlist {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 4px;
+  overflow: auto;
+}
+
+.pqv-figitem {
+  flex: none;
+  display: flex;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--pqv-fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pqv-figitem:hover:not(:disabled),
+.pqv-figitem:focus-visible {
+  background: var(--pqv-hover);
+  outline: none;
+}
+
+.pqv-figitem:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.pqv-figitem[aria-checked="true"] {
+  color: var(--pqv-accent);
+  font-weight: 600;
+}
+
+.pqv-figitem-val {
+  font-variant-numeric: tabular-nums;
+}
+
+.pqv-figpop .pqv-pop-foot {
+  margin-top: 0;
+}
+
 .pqv-cell {
   flex: none;
   padding: 0 8px;
@@ -2325,6 +2470,26 @@ select.pqv-input {
 @container pqv (max-width: 620px) {
   .pqv-size-data {
     display: none;
+  }
+}
+
+/* The Summary button is Σ, as at the foot of the table, where its word would
+   push the toolbar onto another row. */
+.pqv-short {
+  display: none;
+}
+
+@container pqv (max-width: 360px) or ((min-width: 760px) and (max-width: 980px)) {
+  .pqv-summarybtn > .pqv-long {
+    display: none;
+  }
+
+  .pqv-summarybtn > .pqv-short {
+    display: inline;
+  }
+
+  .pqv-toolbar > .pqv-searchgroup {
+    flex-basis: 180px;
   }
 }
 

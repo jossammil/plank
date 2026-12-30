@@ -68,6 +68,8 @@ export class Grid {
    * @param {(range: object, withHeader: boolean) => void} [opts.onCopy] Ctrl/⌘+C on the grid
    * @param {(row: number) => void} [opts.onOpenRow] Enter on a cell: show that row's details
    * @param {() => void} [opts.onCorner] the button in the top-left corner (minimal view)
+   * @param {(col: object, anchor: HTMLElement) => void} [opts.onFigure] a figure in the summary row was clicked
+   * @param {(anchor: HTMLElement) => void} [opts.onFootMenu] the button at the left of the summary row
    */
   constructor(host, opts) {
     this.opts = opts
@@ -106,10 +108,15 @@ export class Grid {
     this.selPin = h('div', { class: 'pqv-sel', hidden: true })
     this.curPin = h('div', { class: 'pqv-cur', hidden: true })
     this.canvas = h('div', { class: 'pqv-canvas' }, this.rowsEl, this.selMain, this.curMain, this.pinEl, this.selPin, this.curPin)
+    // The summary row: a figure per column, at the foot of the table. Like
+    // the header it holds every column and sticks to its edge.
+    this.foot = h('div', { class: 'pqv-foot', role: 'row', 'aria-label': 'Summary of the rows shown', hidden: true })
+    this.footOn = false
+    this.figures = new Map() // what each column's cell says, kept while the row is rebuilt
     this.scroller = h('div', {
       class: 'pqv-scroller', tabindex: '0', role: 'grid',
       'aria-label': 'Table. Arrow keys move between cells, Shift extends the selection, Ctrl or Command C copies it.',
-    }, this.head, this.canvas)
+    }, this.head, this.canvas, this.foot)
     this.empty = h('div', { class: 'pqv-empty' })
     // In the top-left corner cell: switches the minimal view, and anchors
     // popovers whose own button is hidden.
@@ -202,6 +209,7 @@ export class Grid {
       if (!this.widths.has(col.name)) this.widths.set(col.name, this.autoWidth(col))
     }
     this.buildHead()
+    this.buildFoot()
     this.layout()
     this.updateSortIcons()
     this.keepSelection()
@@ -232,7 +240,7 @@ export class Grid {
    */
   geom() {
     const rowH = this.rowHeight()
-    const viewH = Math.max(0, this.scroller.clientHeight - this.head.offsetHeight)
+    const viewH = Math.max(0, this.scroller.clientHeight - this.head.offsetHeight - this.foot.offsetHeight)
     const total = this.view.length * rowH
     const virt = Math.min(total, MAX_SCROLL_H)
     return { rowH, viewH, total, virt, scaled: total > virt && virt > viewH }
@@ -472,7 +480,8 @@ export class Grid {
       const sc = this.scroller
       const sr = sc.getBoundingClientRect()
       const top = sr.top + this.head.offsetHeight
-      const dy = last.clientY < top + 8 ? -1 : last.clientY > sr.bottom - 8 ? 1 : 0
+      const bottom = sr.bottom - this.foot.offsetHeight
+      const dy = last.clientY < top + 8 ? -1 : last.clientY > bottom - 8 ? 1 : 0
       const dx = last.clientX < sr.left + 8 ? -1 : last.clientX > sr.right - 8 ? 1 : 0
       if (dy) sc.scrollTop += dy * this.geom().rowH
       if (dx) sc.scrollLeft += dx * 40
@@ -635,7 +644,7 @@ export class Grid {
     }
     // leave room for the filter inputs and the options button
     const floor = (TYPE_MIN_W[col.type] || 96) + OPT_W
-    return Math.round(Math.min(MAX_AUTO_W, Math.max(floor, w)))
+    return Math.round(Math.min(MAX_AUTO_W, Math.max(floor, w, this.figureWidth(col.name))))
   }
 
   /** Row height in pixels, from the --pqv-row-h custom property. */
@@ -661,7 +670,7 @@ export class Grid {
     for (const name of Array.from(this.widths.keys())) if (!this.userWidths.has(name)) this.widths.delete(name)
     // Header popovers go with the header; others (such as the Appearance
     // window that made this change) stay open.
-    if (this.pop && this.head.contains(this.pop.anchor)) this.closePop()
+    if (this.pop && (this.head.contains(this.pop.anchor) || this.foot.contains(this.pop.anchor))) this.closePop()
     this.build(this.cols, this.pinCount)
     this.render() // sizes the canvas for the new row height
     const g1 = this.geom()
@@ -674,18 +683,20 @@ export class Grid {
     for (const col of this.cols) lefts.push(lefts[lefts.length - 1] + this.widths.get(col.name))
     this.lefts = lefts
     const total = lefts[lefts.length - 1]
-    this.head.style.width = total + 'px'
     this.canvas.style.width = total + 'px'
-    const cells = this.head.children
     const pins = this.pinCount
-    for (let c = 0; c < cells.length; c++) {
-      const cell = cells[c]
-      cell.style.width = lefts[c + 1] - lefts[c] + 'px'
-      // Pinned header cells stick to the left edge like their rows.
-      const pinned = c <= pins
-      cell.classList.toggle('pqv-hpin', pinned)
-      cell.classList.toggle('pqv-hpin-last', c === pins)
-      cell.style.left = pinned ? lefts[c] + 'px' : ''
+    for (const line of [this.head, this.foot]) {
+      line.style.width = total + 'px'
+      const cells = line.children
+      for (let c = 0; c < cells.length; c++) {
+        const cell = cells[c]
+        cell.style.width = lefts[c + 1] - lefts[c] + 'px'
+        // Pinned header and summary cells stick to the left edge like their rows.
+        const pinned = c <= pins
+        cell.classList.toggle('pqv-hpin', pinned)
+        cell.classList.toggle('pqv-hpin-last', c === pins)
+        cell.style.left = pinned ? lefts[c] + 'px' : ''
+      }
     }
     this.layoutVersion++
   }
@@ -931,6 +942,77 @@ export class Grid {
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
     window.addEventListener('pointercancel', up)
+  }
+
+  // ---- summary row --------------------------------------------------------
+
+  /** Show or hide the summary row. Its figures come through setFigure(). */
+  setFoot(on) {
+    this.footOn = !!on
+    if (!on && this.pop && this.foot.contains(this.pop.anchor)) this.closePop()
+    if (!on) this.figures.clear()
+    this.buildFoot()
+    this.layout()
+    this.schedule()
+  }
+
+  buildFoot() {
+    this.foot.textContent = ''
+    this.foot.hidden = !this.footOn || !this.cols.length
+    if (this.foot.hidden) return
+    const menu = h('button', {
+      class: 'pqv-fig pqv-figmenu', type: 'button', text: 'Σ', title: 'Summary of the rows shown',
+      'aria-label': 'Summary row menu', 'aria-haspopup': 'dialog', 'aria-expanded': 'false',
+      onclick: () => this.opts.onFootMenu && this.opts.onFootMenu(menu),
+    })
+    this.foot.append(h('div', { class: 'pqv-fcell', role: 'rowheader' }, menu))
+    for (const col of this.cols) {
+      const btn = h('button', {
+        class: col.type === 'number' ? 'pqv-fig pqv-fignum' : 'pqv-fig', type: 'button',
+        'aria-haspopup': 'dialog', 'aria-expanded': 'false',
+        onclick: () => this.opts.onFigure && this.opts.onFigure(col, btn),
+      },
+      h('span', { class: 'pqv-figname' }), h('span', { class: 'pqv-figval' }))
+      const cell = h('div', { class: 'pqv-fcell', role: 'gridcell' }, btn)
+      cell.dataset.name = col.name
+      this.foot.append(cell)
+      this.paintFigure(btn, col.name)
+    }
+  }
+
+  paintFigure(btn, name) {
+    const f = this.figures.get(name) || { short: '', text: '', title: '' }
+    btn.firstChild.textContent = f.short
+    btn.lastChild.textContent = f.text
+    btn.title = f.title
+    btn.setAttribute('aria-label', f.title.split('\n')[0] || name)
+  }
+
+  /** What a column's summary cell says: { short: 'Mean', text: '49.6', title: 'age, mean: 49.6 …' }. */
+  setFigure(name, fig) {
+    this.figures.set(name, fig)
+    const btn = this.figureButton(name)
+    if (!btn) return
+    this.paintFigure(btn, name)
+    // Widen the column if its figure no longer fits (the next frame lays it out).
+    const need = Math.min(MAX_AUTO_W, this.figureWidth(name))
+    if (need > this.widths.get(name) && !this.userWidths.has(name)) {
+      this.widths.set(name, need)
+      this.widened = true
+      this.schedule()
+    }
+  }
+
+  /** Room a column's figure takes, with its small capital label. */
+  figureWidth(name) {
+    const f = this.footOn && this.figures.get(name)
+    return f && f.text ? Math.ceil(this.measure(f.text) * 1.05 + this.measure(f.short.toUpperCase()) * 0.85 + 26) : 0
+  }
+
+  /** The button of a column's summary cell. */
+  figureButton(name) {
+    const cell = this.foot.children[this.colIndex(name)]
+    return cell && cell.dataset.name === name ? cell.firstChild : null
   }
 
   // ---- popovers ---------------------------------------------------------
@@ -1212,6 +1294,10 @@ export class Grid {
 
   render() {
     this.raf = 0
+    if (this.widened) {
+      this.widened = false
+      this.layout()
+    }
     const { scroller, view, cols, lefts } = this
     const n = view.length
 
@@ -1225,7 +1311,7 @@ export class Grid {
       this.empty.hidden = true
     }
 
-    this.empty.style.top = this.head.offsetHeight + 'px'
+    this.empty.style.top = this.head.offsetHeight + this.foot.offsetHeight + 'px'
     const g = this.geom()
     const { rowH, viewH, virt } = g
     if (this.virt !== virt) {
@@ -1271,6 +1357,7 @@ export class Grid {
     this.pinEl.style.transform = `translate(${x0}px, ${y}px)`
     this.pinEl.classList.toggle('pqv-pinshadow', x0 > 0)
     this.head.classList.toggle('pqv-pinshadow', x0 > 0)
+    this.foot.classList.toggle('pqv-pinshadow', x0 > 0)
     this.drawSelection(first, last, top, st, x0, rowH)
 
     const want = Math.max(0, last - first)

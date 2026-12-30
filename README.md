@@ -63,6 +63,9 @@ save_plank(NULL, "viewer.plank.html")
 # Start in the minimal view: just the table
 plank(mtcars, minimal = TRUE)
 
+# Start with the summary row: the mean of each number column, but the median of hp
+plank(mtcars, summary = c(hp = "median"))
+
 # Start with a query, a proportional font (monospace is the default) and a dark theme
 plank(mtcars, where = "mpg > 25 OR cyl = 8", font = "sans", theme = "dark")
 
@@ -183,9 +186,22 @@ plank(my_data, formats = list(income = list(decimals = 2, big_mark = TRUE)))
     a condition to the WHERE query (`region = 'West'`), so the table shows
     exactly the rows counted, and undo takes it back.
   - **Copy** and **CSV** give every group, not only those shown.
+- **Summary row.** The **Summary** button (or `S`) shows a row at the foot of
+  the table with one figure per column, over the rows the filters keep: the
+  mean of numbers, the share TRUE of logical columns, the earliest date and
+  the number of distinct values of text.
+  - Click a figure to see all of that column's (mean, median, sum, minimum,
+    maximum, missing, distinct) and choose which to show, or none.
+  - Missing values are left out; hover a figure for how many values it covers.
+  - The row stays in view while scrolling, lines up with pinned columns and
+    works in the minimal view. The Σ at its left goes back to the usual
+    figures or hides it.
+  - It is never part of a copy or an export.
+  - `plank(df, summary = TRUE)` starts with it showing;
+    `summary = c(income = "median")` chooses some of the figures.
 - **Views.** **Views** saves the current columns and their order, filters,
-  search, WHERE query, sort and Counts settings under a name, and switches
-  back to any saved view. The button names the view in use, if any.
+  search, WHERE query, sort, Counts settings and summary row under a name, and
+  switches back to any saved view. The button names the view in use, if any.
   - Views are kept in the reader's browser, for this data.
   - Views passed from R with `views = list("Name" = plank_view(...))` are
     listed under "In this report" for every reader.
@@ -258,7 +274,8 @@ plank(my_data, formats = list(income = list(decimals = 2, big_mark = TRUE)))
   always opens with it showing.
 - **Minimal view.** The button in the table's top-left corner (or `M`)
   folds away the top band, toolbar, WHERE bar, Counts and the column list,
-  leaving the table and its column filters: a full spreadsheet view. The
+  leaving the table, its column filters and the summary row if it is on: a
+  full spreadsheet view. The
   same button brings it all back; `minimal = TRUE` starts in it.
 - **Opening files.** The open button beside the palette button, the `O`
   key, or dropping files on the viewer opens CSV, TSV, Excel (.xlsx, first
@@ -296,7 +313,7 @@ Click a cell, or focus the table and press an arrow key, for a cell cursor.
 | Ctrl/⌘ A | Select every shown cell |
 | Enter | Row panel for the cursor's row |
 | Ctrl/⌘ K | Command palette: type to run any action, go to, sort or filter any column, switch views or themes, or go to a row number |
-| `/` `W` `C` `K` `E` `V` `A` | Search, WHERE, columns, Counts, Export, Views, Appearance |
+| `/` `W` `C` `K` `S` `E` `V` `A` | Search, WHERE, columns, Counts, Summary row, Export, Views, Appearance |
 | `M` `O` `G` `?` | Minimal view, open a file, go to a row, list every shortcut |
 | Ctrl/⌘ Z, Shift Ctrl/⌘ Z | Undo, redo |
 
@@ -395,7 +412,7 @@ viewer.destroy()
 ```
 
 - **The second argument** holds the starting choices (`title`, `theme`,
-  `font`, `controls`, `minimal`, `digits`). The reader's own saved choices
+  `font`, `controls`, `minimal`, `summary`, `digits`). The reader's own saved choices
   replace them, as in a page made with `plank()`; pass `remember: false`
   when your choices must always apply.
 - **`setTheme()` and `setMinimal()`** apply to every open tab and are never

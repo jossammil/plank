@@ -122,8 +122,8 @@ Generated files you should never edit by hand: `NAMESPACE`, `man/*.Rd`,
      labelled vectors, difftimes, list columns; collects per-column hints:
      factor `levels`, time zone `tz`, `label`, R `class`) and then
      `frame_to_parquet()` → `nanoparquet::write_parquet()`, gzip level 3.
-4. **Validates** `sort`, `pin`, `formats`, `counts`, `views` against the
-   column names (`R/views.R`: `browser_sort()`, `browser_pin()`, ...), so
+4. **Validates** `sort`, `pin`, `formats`, `counts`, `summary`, `views` against
+   the column names (`R/views.R`: `browser_sort()`, `browser_pin()`, ...), so
    mistakes fail in R with a clear message instead of in the browser.
 5. **Builds the payload `x`** (a list htmlwidgets turns into JSON):
 
@@ -132,12 +132,13 @@ Generated files you should never edit by hand: `NAMESPACE`, `man/*.Rd`,
    | `data` | base64 of the parquet bytes (or of the ciphertext) |
    | `meta` | per-column hints: `{ name: { class, levels, tz, label } }` |
    | `digits`, `theme`, `font`, `controls`, `minimal`, `top_offset` | display options |
-   | `title`, `notes`, `columns`, `where`, `sort`, `pin`, `formats`, `counts`, `views` | starting state |
+   | `title`, `notes`, `columns`, `where`, `sort`, `pin`, `formats`, `counts`, `summary`, `views` | starting state |
    | `enc` | only for password files: `{ v, kdf, iter, salt, iv, mac }` |
 
 6. **`password =`** → `encrypt_payload()` (`R/encrypt.R`) moves `data` and
    every field that describes the data (`meta`, `columns`, `notes`, `where`,
-   `sort`, `pin`, `formats`, `counts`, `views`) into one encrypted blob:
+   `sort`, `pin`, `formats`, `counts`, `summary`, `views`) into one encrypted
+   blob:
    - plaintext = 4-byte length + JSON of those fields + parquet bytes
    - key = PBKDF2-HMAC-SHA256(password, random 16-byte salt, 300,000
      iterations), written in R as a loop over `openssl::sha256(key=)`,
@@ -220,8 +221,8 @@ Every change (a filter, the search, the WHERE query, a sort) calls
 computeView({ filters, search, queryMask, sort })   filters.js (pure)
    └─► state.view : Uint32Array of row indices, in display order
 grid.setView(view)                                  grid.js draws it
-then, debounced: status line, column charts, export size estimate,
-Counts panel, row panel, Shiny inputs, undo history
+then, debounced: status line, column charts, summary row, export size
+estimate, Counts panel, row panel, Shiny inputs, undo history
 ```
 
 **Key idea: the data never moves.** Filtering and sorting only produce a
@@ -264,6 +265,7 @@ the same function (`datasetFromColumns` in `load.js`).
 | `picker.js` | The column list (search, tick, drag to reorder, group All/None) |
 | `spark.js` | The small distribution charts in the column list |
 | `counts.js` + `summary.js` | The Counts panel (UI) and its pure group counting |
+| `figures.js` | The summary row's figures: one number for a column over a view → `columnFigure`, and its text (pure functions). `grid.js` draws the row (`buildFoot`, `setFigure`); `index.js` works the figures out in short slices |
 | `detail.js` | The row panel |
 | `markers.js` | Marker columns (Mark) and how they are saved |
 | `views.js` | Saved views: build, compare, store, R code |
@@ -304,7 +306,7 @@ the same function (`datasetFromColumns` in `load.js`).
   in memory only). Every access goes through the viewer's store
   (`createStore` in `storage.js`), never `localStorage` directly:
   - display preferences, shared by every viewer: `theme`, `accent`, `ink`,
-    `font`, `size`, `density`, `controls`, `minimal`, `query`, `fullQuery`,
+    `font`, `size`, `density`, `controls`, `minimal`, `summary`, `query`, `fullQuery`,
     `pickerWidth`, `countsHeight`, `detailWidth`, `naText`, `naCustom`,
     `searchRegex`
   - per data set (keyed by a **fingerprint** of the data, `markers.js`):
