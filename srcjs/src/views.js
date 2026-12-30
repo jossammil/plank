@@ -197,13 +197,42 @@ const R_WORDS = new Set(['if', 'else', 'repeat', 'while', 'function', 'for', 'in
 const rName = (s) => (/^(?:[A-Za-z]|\.(?![0-9]))[A-Za-z0-9._]*$/.test(s) && !R_WORDS.has(s) ? s : rString(s))
 
 /**
+ * A view without the columns added in the browser (marks and calculated
+ * columns), for R, whose data does not have them.
+ * @param {object} v a view
+ * @param {Set<string>} added their names
+ * @returns {{ view: object, left: string[], filtered: string[] }} the names left out, and
+ *   those of them that had a filter
+ */
+export function viewWithout(v, added) {
+  const keep = (name) => !added.has(name)
+  const sorts = v.sort.filter((s) => !keep(s.name)).map((s) => s.name)
+  const by = v.counts ? v.counts.by : []
+  const left = Array.from(new Set(v.columns.concat(sorts, by).filter((name) => !keep(name))))
+  return {
+    view: {
+      ...v,
+      columns: v.columns.filter(keep),
+      filters: v.filters.filter(([name]) => keep(name)),
+      sort: v.sort.filter((s) => keep(s.name)),
+      pinned: (v.pinned || []).filter(keep),
+      counts: v.counts && by.some(keep) ? { ...v.counts, by: by.filter(keep) } : null,
+      summary: v.summary ? Object.fromEntries(Object.entries(v.summary).filter(([name]) => keep(name))) : null,
+    },
+    left,
+    filtered: v.filters.filter(([name, s]) => !keep(name) && !s.paused).map(([name]) => name),
+  }
+}
+
+/**
  * R code for plank_view() that reproduces a view: the column filters and
  * search are written into `where` (the same text as See Query shows).
  * @param {object} v a view
  * @param {string} where the combined WHERE condition
  * @param {string} [name] view name, written as `"name" = plank_view(...)` for a list of views
+ * @param {string[]} [notes] what to say above the code, as R comments
  */
-export function viewToR(v, where, name = '') {
+export function viewToR(v, where, name = '', notes = []) {
   const args = []
   args.push(`columns = ${v.columns.length ? rVector(v.columns) : 'character(0)'}`)
   if (where) args.push(`where = ${rString(where)}`)
@@ -215,5 +244,7 @@ export function viewToR(v, where, name = '') {
     args.push(`summary = ${chosen.length ? `c(${chosen.map(([name, stat]) => `${rName(name)} = ${rString(stat)}`).join(', ')})` : 'TRUE'}`)
   }
   const code = `plank_view(\n  ${args.join(',\n  ')}\n)`
-  return name ? `${rString(name)} = ${code}` : code
+  // A column name may hold a line break; the comment must not end there.
+  const above = notes.map((line) => `# ${line.replace(/\s+/g, ' ')}\n`).join('')
+  return above + (name ? `${rString(name)} = ${code}` : code)
 }

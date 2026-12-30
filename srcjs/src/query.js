@@ -7,6 +7,8 @@
 // parseQuery() turns text into an AST and lists the columns it uses.
 // compileQuery() turns the AST into a per-row test returning
 // 1 (true), 0 (false) or 2 (unknown, SQL NULL logic).
+// compileFormula() turns it into a per-row value instead, for calculated
+// columns (calc.js), which use the same language.
 
 import { displayText } from './store.js'
 import { parseDateInput, DAY_MS } from './format.js'
@@ -94,17 +96,31 @@ function tokenize(text) {
 
 // ---- parser ---------------------------------------------------------------
 
+// How many arguments each function takes: [least, most].
 const FUNCS = {
-  LOWER: { args: 1 }, UPPER: { args: 1 }, LENGTH: { args: 1 }, ABS: { args: 1 },
-  YEAR: { args: 1 }, MONTH: { args: 1 }, DAY: { args: 1 },
+  LOWER: [1, 1], UPPER: [1, 1], LENGTH: [1, 1], ABS: [1, 1],
+  YEAR: [1, 1], MONTH: [1, 1], DAY: [1, 1],
+  SUM: [2, Infinity], MEAN: [2, Infinity], MIN: [2, Infinity], MAX: [2, Infinity],
+  ROUND: [1, 2], SQRT: [1, 1], LOG: [1, 2], IF: [3, 3],
+}
+// Work along a row, not down a column.
+const ACROSS = new Set(['SUM', 'MEAN', 'MIN', 'MAX'])
+
+function argsProblem(name, k) {
+  const [least, most] = FUNCS[name]
+  if (k >= least && k <= most) return null
+  if (ACROSS.has(name)) return `${name}() works across columns, so it needs at least two, such as ${name}(a, b)`
+  if (name === 'IF') return 'IF() needs a condition and two values, such as IF(age >= 65, \'Older\', \'Younger\')'
+  return `${name}() takes ${least === most ? least : `${least} or ${most}`} argument${most === 1 ? '' : 's'}`
 }
 
 /**
  * @param {string} text
+ * @param {string} [what] what error messages call it
  * @returns {{ ast: object|null, columns: {name: string, pos: number}[] }}
  *   ast is null for blank text.
  */
-export function parseQuery(text) {
+export function parseQuery(text, what = 'query') {
   const tokens = tokenize(text)
   let k = 0
   const columns = []
@@ -117,7 +133,7 @@ export function parseQuery(text) {
     if (t.type !== type) throw new QueryError(`Expected ${what}`, t.pos)
     return next()
   }
-  const describe = (t) => (t.type === 'end' ? 'end of query' : t.type === 'kw' ? t.value : t.type === 'op' ? `'${t.value}'` : t.type === 'str' ? 'text' : t.type === 'num' ? 'number' : t.type === 'ident' ? `'${t.value}'` : `'${t.type}'`)
+  const describe = (t) => (t.type === 'end' ? `end of ${what}` : t.type === 'kw' ? t.value : t.type === 'op' ? `'${t.value}'` : t.type === 'str' ? 'text' : t.type === 'num' ? 'number' : t.type === 'ident' ? `'${t.value}'` : `'${t.type}'`)
 
   function orExpr() {
     let a = andExpr()
@@ -239,6 +255,12 @@ export function parseQuery(text) {
     }
     return a
   }
+  // An argument may be a value or a condition, whose result is TRUE or FALSE.
+  function argument() {
+    const pos = peek().pos
+    const a = orExpr()
+    return a.t === 'truth' ? a.a : { t: 'paren', a, pos }
+  }
   function multiplicative() {
     let a = unary()
     while (isOp('*', '/', '%')) {
@@ -284,16 +306,16 @@ export function parseQuery(text) {
         next()
         if (!t.quoted && peek().type === '(') {
           const name = t.value.toUpperCase()
-          const fn = FUNCS[name]
-          if (!fn) throw new QueryError(`Unknown function ${t.value}()`, t.pos)
+          if (!Object.hasOwn(FUNCS, name)) throw new QueryError(`Unknown function ${t.value}()`, t.pos)
           next()
-          const args = [additive()]
+          const args = [name === 'IF' ? orExpr() : argument()]
           while (peek().type === ',') {
             next()
-            args.push(additive())
+            args.push(argument())
           }
           expect(')', `')' to close ${name}(`)
-          if (args.length !== fn.args) throw new QueryError(`${name}() takes ${fn.args} argument`, t.pos)
+          const problem = argsProblem(name, args.length)
+          if (problem) throw new QueryError(problem, t.pos)
           return { t: 'fn', name, args, pos: t.pos }
         }
         columns.push({ name: t.value, pos: t.pos })
@@ -360,6 +382,38 @@ function datePeriod(text, unit, zone, pos) {
  * @returns {(i: number) => 0|1|2}
  */
 export function compileQuery(ast, getCol) {
+  return compiler(getCol).pred(ast)
+}
+
+/**
+ * A formula as a value per row: a number, text, date or, for a condition, TRUE or FALSE.
+ * @param {object} ast from parseQuery
+ * @param {(name: string) => object} getCol decoded column for a resolved name
+ * @returns {{ type: 'num'|'str'|'bool'|'null', unit?: 'date'|'datetime', tz?: string, f: (i: number) => any }}
+ */
+export function compileFormula(ast, getCol) {
+  return compiler(getCol).value(ast.t === 'truth' ? ast.a : { t: 'paren', a: ast })
+}
+
+const WORD = { num: 'a number', str: 'text', bool: 'TRUE or FALSE' }
+const kindOf = (v) => (v.unit === 'date' ? 'a date' : v.unit ? 'a date-time' : WORD[v.type])
+
+/** The number a node spells out, such as -2, or null when it is not a plain number. */
+function constant(node) {
+  if (node.t === 'lit' && node.type === 'num') return node.v
+  if (node.t === 'paren') return constant(node.a.t === 'truth' ? node.a.a : node.a)
+  if (node.t !== 'neg') return null
+  const v = constant(node.a)
+  return v === null ? null : -v
+}
+
+// Halves go away from zero, as in SQL and spreadsheets.
+function roundTo(x, digits) {
+  const r = digits >= 0 ? Number(x.toFixed(digits)) : Number((x / 10 ** -digits).toFixed(0)) * 10 ** -digits
+  return r === 0 ? 0 : r
+}
+
+function compiler(getCol) {
   function value(node) {
     switch (node.t) {
       case 'paren':
@@ -381,7 +435,7 @@ export function compileQuery(ast, getCol) {
             return { ...base, type: 'num', f: (i) => (nul[i] ? null : col.num[i]) }
           case 'date':
           case 'datetime':
-            return { ...base, type: 'num', unit: col.type, zone: col.zone, f: (i) => (nul[i] ? null : col.num[i]) }
+            return { ...base, type: 'num', unit: col.type, zone: col.zone, tz: col.tz, f: (i) => (nul[i] ? null : col.num[i]) }
           case 'boolean':
             return { ...base, type: 'bool', f: (i) => (nul[i] ? null : col.num[i]) }
           case 'category': {
@@ -399,9 +453,12 @@ export function compileQuery(ast, getCol) {
         return { type: 'num', f: (i) => { const x = a.f(i); return x === null ? null : -x } }
       }
       case 'arith': {
-        const a = num(value(node.a), node.pos, node.op)
-        const b = num(value(node.b), node.pos, node.op)
         const op = node.op
+        const left = value(node.a)
+        const right = value(node.b)
+        if (left.unit || right.unit) return dates(left, right, op, node.pos)
+        const a = num(left, node.pos, op)
+        const b = num(right, node.pos, op)
         const calc = op === '+' ? (x, y) => x + y
           : op === '-' ? (x, y) => x - y
             : op === '*' ? (x, y) => x * y
@@ -426,7 +483,69 @@ export function compileQuery(ast, getCol) {
     }
   }
 
+  // Dates in arithmetic: days between two, or a date some days away.
+  function dates(left, right, op, pos) {
+    const [a, b] = withDates([left, right])
+    if (a.unit && b.unit) {
+      if (op !== '-') throw new QueryError(`Two dates cannot be combined with '${op}'; '-' gives the days between them`, pos)
+      // Against a plain date, a date-time counts by the clock of its zone.
+      const wall = (v) => (a.unit !== b.unit && v.zone ? (ms) => v.zone.wall(ms) : (ms) => ms)
+      const from = wall(b)
+      const to = wall(a)
+      return {
+        type: 'num',
+        f: (i) => {
+          const x = a.f(i)
+          const y = x === null ? null : b.f(i)
+          return y === null ? null : (to(x) - from(y)) / DAY_MS
+        },
+      }
+    }
+    if (op !== '+' && !(op === '-' && a.unit)) throw new QueryError(`'${op}' does not work on dates; add or subtract a number of days`, pos)
+    const date = a.unit ? a : b
+    const days = num(a.unit ? b : a, pos, op)
+    const sign = op === '-' ? -1 : 1
+    return {
+      type: 'num', unit: date.unit, zone: date.zone, tz: date.tz,
+      f: (i) => {
+        const x = date.f(i)
+        const d = x === null ? null : days.f(i)
+        if (d === null) return null
+        const ms = x + sign * d * DAY_MS
+        // Beyond what a date can hold, or part of a day.
+        if (!(Math.abs(ms) <= 8.64e15)) return null
+        return date.unit === 'date' ? Math.floor(ms / DAY_MS) * DAY_MS : Math.round(ms)
+      },
+    }
+  }
+
+  // Text such as '2024-01-01' among dates is the date it names.
+  function withDates(vals) {
+    const date = vals.find((v) => v.unit)
+    if (!date) return vals
+    return vals.map((v) => {
+      if (!v.lit || v.type !== 'str') return v
+      const { lo } = datePeriod(v.v, date.unit, date.zone, v.pos)
+      return { type: 'num', unit: date.unit, zone: date.zone, tz: date.tz, f: () => lo }
+    })
+  }
+
+  // Values of one kind, for a function that gives one of them back.
+  function sameKind(vals, name, pos) {
+    vals = withDates(vals)
+    const known = vals.filter((v) => v.type !== 'null')
+    if (!known.length) return { vals, type: 'null' }
+    let { type } = known[0]
+    if (known.every((v) => !v.unit && (v.type === 'num' || v.type === 'bool')) && known.some((v) => v.type === 'num')) type = 'num'
+    else {
+      const other = known.find((v) => v.type !== type || v.unit !== known[0].unit)
+      if (other) throw new QueryError(`${name}() needs values of one kind, but these are ${kindOf(known[0])} and ${kindOf(other)}`, pos)
+    }
+    return { vals, type, unit: known[0].unit, zone: known[0].zone, tz: known[0].tz }
+  }
+
   function num(v, pos, what) {
+    if (v.unit) throw new QueryError(`'${what}' does not work on dates`, pos)
     if (v.type === 'num' || v.type === 'null') return v
     if (v.type === 'bool') return { type: 'num', f: v.f }
     throw new QueryError(`'${what}' needs numbers${v.col ? `, but '${v.col.name}' is text` : ''}`, pos)
@@ -442,9 +561,74 @@ export function compileQuery(ast, getCol) {
     return { type: 'str', f: (i) => { const x = v.f(i); return x === null ? null : String(x) } }
   }
 
+  // Missing values are skipped; a row with none left has no answer.
+  function across(node) {
+    const { name, pos } = node
+    if (name === 'MIN' || name === 'MAX') {
+      const { vals, ...kind } = sameKind(node.args.map(value), name, pos)
+      if (kind.type === 'str') throw new QueryError(`${name}() needs numbers or dates`, pos)
+      const better = name === 'MIN' ? (x, y) => x < y : (x, y) => x > y
+      return {
+        ...kind,
+        f: (i) => {
+          let best = null
+          for (let k = 0; k < vals.length; k++) {
+            const x = vals[k].f(i)
+            if (x !== null && (best === null || better(x, best))) best = x
+          }
+          return best
+        },
+      }
+    }
+    const vals = node.args.map((arg) => num(value(arg), pos, name))
+    const mean = name === 'MEAN'
+    return {
+      type: 'num',
+      f: (i) => {
+        let sum = 0
+        let count = 0
+        for (let k = 0; k < vals.length; k++) {
+          const x = vals[k].f(i)
+          if (x === null) continue
+          sum += x
+          count++
+        }
+        return !count ? null : mean ? sum / count : sum
+      },
+    }
+  }
+
+  function choose(node) {
+    const test = pred(node.args[0])
+    const { vals: [yes, no], ...kind } = sameKind(node.args.slice(1).map(value), 'IF', node.pos)
+    return { ...kind, f: (i) => { const r = test(i); return r === U ? null : (r === T ? yes : no).f(i) } }
+  }
+
   function fn(node) {
+    if (ACROSS.has(node.name)) return across(node)
+    if (node.name === 'IF') return choose(node)
     const a = value(node.args[0])
     switch (node.name) {
+      case 'ROUND': {
+        const x = num(a, node.pos, 'ROUND')
+        const digits = node.args[1] ? constant(node.args[1]) : 0
+        if (digits === null || !Number.isInteger(digits) || Math.abs(digits) > 15) {
+          throw new QueryError('ROUND() takes a whole number of decimals, such as ROUND(income, 2)', node.pos)
+        }
+        return { type: 'num', f: (i) => { const v = x.f(i); return v === null ? null : roundTo(v, digits) } }
+      }
+      case 'SQRT': {
+        const x = num(a, node.pos, 'SQRT')
+        return { type: 'num', f: (i) => { const v = x.f(i); return v === null || v < 0 ? null : Math.sqrt(v) } }
+      }
+      case 'LOG': {
+        // Natural unless a base is given, as in R.
+        const x = num(a, node.pos, 'LOG')
+        const base = node.args[1] ? constant(node.args[1]) : Math.E
+        if (base === null || !(base > 0) || base === 1) throw new QueryError('LOG() takes a base such as 10: LOG(income, 10)', node.pos)
+        const log = base === 10 ? Math.log10 : base === 2 ? Math.log2 : base === Math.E ? Math.log : (v) => Math.log(v) / Math.log(base)
+        return { type: 'num', f: (i) => { const v = x.f(i); return v === null || v <= 0 ? null : log(v) } }
+      }
       case 'LOWER':
       case 'UPPER': {
         const s = text(a)
@@ -663,7 +847,7 @@ export function compileQuery(ast, getCol) {
     }
   }
 
-  return pred(ast)
+  return { pred, value }
 }
 
 /**

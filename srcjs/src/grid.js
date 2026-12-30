@@ -15,6 +15,7 @@ const MIN_W = 56
 const MAX_AUTO_W = 340
 const TYPE_MIN_W = { number: 104, date: 132, datetime: 156, boolean: 92, category: 96, string: 96 }
 const OPT_W = 28
+const FX_W = 18 // the fx in a calculated column's header
 const MODE_PLACEHOLDER = { contains: 'contains', regex: 'regex', exact: 'equals' }
 const MODE_TITLE = {
   contains: 'Rows containing this text',
@@ -634,7 +635,7 @@ export class Grid {
   }
 
   autoWidth(col) {
-    let w = this.measure(col.name) * 1.08 + 36
+    let w = this.measure(col.name) * 1.08 + 36 + (col.calculated ? FX_W : 0)
     const sample = Math.min(col.n, 200)
     const fmt = this.opts.getFormat ? this.opts.getFormat(col.name) : null
     for (let i = 0; i < sample; i++) {
@@ -726,6 +727,7 @@ export class Grid {
       class: 'pqv-hname', type: 'button', title: title + '\nClick to sort, shift-click to add a sort key',
       onclick: (e) => this.opts.onSort(col.name, e.shiftKey),
     },
+    col.calculated ? h('span', { class: 'pqv-fx', 'aria-hidden': 'true', text: 'fx' }) : null,
     h('span', { class: 'pqv-hlabel', text: col.name }),
     badges,
     h('span', { class: 'pqv-sorticon', 'aria-hidden': 'true' }))
@@ -785,7 +787,7 @@ export class Grid {
       opt.classList.toggle('pqv-on', hasOptions(spec))
       // Widen the column if its name and badges no longer fit.
       if ((list.length || has || pinned) && badges.isConnected) {
-        const need = Math.ceil(this.measure(col.name) * 1.08 + 40 + badges.offsetWidth + (has ? 20 : 0) + (pinned ? 18 : 0))
+        const need = Math.ceil(this.measure(col.name) * 1.08 + 40 + (col.calculated ? FX_W : 0) + badges.offsetWidth + (has ? 20 : 0) + (pinned ? 18 : 0))
         if (need > this.widths.get(col.name)) {
           this.widths.set(col.name, Math.min(need, MAX_AUTO_W + 120))
           this.layout()

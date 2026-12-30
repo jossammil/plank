@@ -4,7 +4,7 @@ import { buildColumn } from '../src/store.js'
 import { emptySpec } from '../src/filters.js'
 import {
   isDefaultSpec, specToView, specFromView, makeView, normalizeView, viewSignature, parseSaved, serializeSaved,
-  describeView, viewToR,
+  describeView, viewToR, viewWithout,
 } from '../src/views.js'
 
 const region = buildColumn('region', ['West', 'South', 'West', 'North', null])
@@ -154,4 +154,20 @@ test('pinned columns are part of a view', () => {
   assert.match(viewToR(v, ''), /pin = "region"/)
   assert.deepEqual(normalizeView({ name: 'x', pinned: 'a' }).pinned, ['a'])
   assert.deepEqual(parseSaved(serializeSaved([v]))[0].pinned, ['region'])
+})
+
+test('R code without the columns added in the browser', () => {
+  const v = makeView('x', state({
+    columns: ['age', 'ratio', 'region'], pinned: ['ratio'], sort: [{ name: 'ratio', dir: 'desc' }, { name: 'age', dir: 'asc' }],
+    specs: [['ratio', { ...emptySpec(), min: 2, minText: '2' }]],
+    counts: { by: ['ratio', 'region'] }, summary: { ratio: 'max', age: 'min' },
+  }))
+  const { view, left, filtered } = viewWithout(v, new Set(['ratio', 'unused']))
+  assert.deepEqual([view.columns, view.pinned, view.sort, view.filters, view.counts.by, view.summary, left, filtered],
+    [['age', 'region'], [], [{ name: 'age', dir: 'asc' }], [], ['region'], { age: 'min' }, ['ratio'], ['ratio']])
+  assert.equal(viewWithout({ ...v, counts: { by: ['ratio'] } }, new Set(['ratio'])).view.counts, null)
+  assert.deepEqual(v.columns, ['age', 'ratio', 'region'], 'the view itself is untouched')
+  // a line break in a name cannot end the comment
+  assert.match(viewToR(view, '', '', ['Left out: a\nsystem("x")']), /^# Left out: a system\("x"\)\nplank_view\(/)
+  assert.ok(!viewToR(v, '').startsWith('#'))
 })

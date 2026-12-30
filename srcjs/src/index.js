@@ -5,18 +5,20 @@ import { createStore, storedItems, clearStored } from './storage.js'
 import { decodeBase64, openDataset, datasetFromColumns } from './load.js'
 import { columnType, tableToColumns, viewRows } from './table.js'
 import { ui, localBadge } from './ui.js'
-import { computeView, facetCounts, emptySpec, isActive, hasOptions, compileRegex } from './filters.js'
+import { computeView, facetCounts, emptySpec, isActive, hasFilter, hasOptions, compileRegex } from './filters.js'
 import { parseQuery, compileQuery, evaluateQuery, resolveColumn, QueryError } from './query.js'
 import { toCSV } from './csv.js'
 import { toXLSX, toRDS, toParquet, toTSV, XLSX_MAX_ROWS } from './export.js'
 import { Grid } from './grid.js'
 import { formatNumber, formatDate, formatDateTime, makeZone } from './format.js'
+import { typeTag } from './store.js'
 import { Picker } from './picker.js'
 import { chartSVG, overlayCounts, detailHTML } from './spark.js'
 import { fullQueryParts, formatFullQuery } from './sql.js'
 import {
   makeMarker, setMarks, usedValues, serializeMarkers, deserializeMarkers, fingerprint,
 } from './markers.js'
+import { readFormula, buildCalculated, brokenCalculated, formulaLabel, formulaName, serializeFormulas, deserializeFormulas } from './calc.js'
 import { CountsPanel } from './counts.js'
 import { defaultBin } from './summary.js'
 import { mountCrossTable } from './crosstab.js'
@@ -31,7 +33,7 @@ import { openPalette } from './palette.js'
 import { readFile, OPEN_ACCEPT } from './import.js'
 import { unlockPayload, WrongPassword, subtleCrypto } from './crypto.js'
 import {
-  makeView, normalizeView, viewSignature, parseSaved, serializeSaved, describeView, viewToR, specFromView,
+  makeView, normalizeView, viewSignature, parseSaved, serializeSaved, describeView, viewToR, viewWithout, specFromView,
 } from './views.js'
 
 const DEFAULT_VISIBLE = 10
@@ -148,7 +150,7 @@ const prefsOf = (store) => ({
  * @param {object} x payload from R: { data, meta, columns, digits, title, theme, font, where, top_offset }
  * @param {object} [ctx] from the shell: { standalone, widgetId(), source, openFile, onShown(),
  *   openCross(config), onRename(from, to) }. `source` is a file opened in the browser: { ds, size, name, fp }.
- *   `onShown` runs when the rows or columns shown change, `onRename` when a marker column is renamed.
+ *   `onShown` runs when the rows or columns shown change, `onRename` when an added column is renamed.
  */
 function mountInstance(el, x, ctx = {}) {
   const t0 = performance.now()
@@ -434,13 +436,19 @@ function mountInstance(el, x, ctx = {}) {
     const detailHost = h('div', { class: 'pqv-detail', hidden: true, role: 'complementary', 'aria-label': 'Row details' })
     const body = h('div', { class: 'pqv-body' }, pickerHost, gridHost, detailHost)
 
-    // Marker columns live alongside the decoded parquet columns.
+    // Columns added in the browser live alongside the decoded parquet columns:
+    // marker columns, and calculated ones as { name, text, tag, col }, whose
+    // values are worked out when first needed (calc.js).
     const markers = new Map()
-    const fieldNames = () => ds.fields.map((f) => f.name).concat(Array.from(markers.keys()))
+    const calcs = new Map()
+    const ownNames = () => ds.fields.map((f) => f.name)
+    const addedNames = () => Array.from(calcs.keys()).concat(Array.from(markers.keys()))
+    const fieldNames = () => ownNames().concat(addedNames())
     const fieldList = () => ds.fields.map((f) => ({ name: f.name, tag: f.tag }))
+      .concat(Array.from(calcs.values(), (c) => ({ name: c.name, tag: c.tag })))
       .concat(Array.from(markers.keys(), (name) => ({ name, tag: 'mark' })))
-    const hasCol = (name) => ds.has(name) || markers.has(name)
-    const peekCol = (name) => markers.get(name) || ds.peek(name)
+    const hasCol = (name) => ds.has(name) || calcs.has(name) || markers.has(name)
+    const peekCol = (name) => markers.get(name) || (calcs.has(name) ? calcs.get(name).col : ds.peek(name))
 
     const getSpec = (name) => {
       let spec = state.specs.get(name)
@@ -524,13 +532,14 @@ function mountInstance(el, x, ctx = {}) {
     const viewLabelSoon = debounce(() => updateViewLabel(), 300)
 
     // ---- full query -------------------------------------------------------
-    const currentParts = () => fullQueryParts({
-      filters: state.cols.map((col) => ({ col, spec: getSpec(col.name) })),
-      searchCols: state.cols,
+    // `without` leaves out columns by name, and the WHERE query if `query` is false.
+    const currentParts = ({ added: without = new Set(), query = true } = {}) => fullQueryParts({
+      filters: state.cols.filter((col) => !without.has(col.name)).map((col) => ({ col, spec: getSpec(col.name) })),
+      searchCols: state.cols.filter((col) => !without.has(col.name)),
       search: state.search,
       searchRegex: state.searchRegex,
       searchInvert: state.searchInvert,
-      query: state.queryMask !== null ? state.queryText : '',
+      query: query && state.queryMask !== null ? state.queryText : '',
       queryInvert: state.queryInvert,
     })
     const updateFullQuery = () => {
@@ -601,7 +610,7 @@ function mountInstance(el, x, ctx = {}) {
         ? `${orActive} OR filters: a row needs to match at least one of them, plus every AND filter`
         : orActive === 1 ? 'One OR filter works like AND until another column also uses OR' : ''
       status.classList.toggle('pqv-status-or', orActive > 1)
-      pickerBtn.textContent = `Columns ${state.cols.length}/${ds.fields.length}`
+      pickerBtn.textContent = `Columns ${state.cols.length}/${ds.fields.length + calcs.size + markers.size}`
       exportBtn.disabled = !state.cols.length
       const err = searchError()
       searchInput.classList.toggle('pqv-bad', !!err)
@@ -940,24 +949,26 @@ function mountInstance(el, x, ctx = {}) {
     const fillDetail = async (name, box) => {
       const target = box || picker.items.get(name)?.detail
       if (!target) return
+      const calc = calcs.get(name)
       if (!peekCol(name)) {
         target.textContent = 'Reading column…'
         await decode(name)
       }
       const col = peekCol(name)
       if (!col || col.error) {
-        target.textContent = col ? `Could not decode this column: ${col.error}` : ''
-        return
+        target.textContent = !col ? '' : calc ? `This formula does not work: ${col.error}` : `Could not decode this column: ${col.error}`
+      } else {
+        const view = filteredView()
+        target.innerHTML = detailHTML(col, view ? overlayCounts(col, view) : null, ds.n)
       }
-      const view = filteredView()
-      target.innerHTML = detailHTML(col, view ? overlayCounts(col, view) : null, ds.n)
+      if (calc) target.prepend(calcActions(name))
     }
     api.refreshCharts = refreshCharts
 
     const decode = async (name) => {
       if (markers.has(name)) return markers.get(name)
-      const fresh = !ds.peek(name)
-      const col = await ds.column(name)
+      const fresh = !peekCol(name)
+      const col = await (calcs.has(name) ? workOut(calcs.get(name)) : ds.column(name))
       if (fresh) queueStats(col)
       return col
     }
@@ -998,6 +1009,10 @@ function mountInstance(el, x, ctx = {}) {
         grid.schedule()
       },
       onChange: (names) => setSelected(names),
+      onCalc: () => {
+        if (grid.pop && grid.pop.anchor === picker.calcBtn) grid.closePop()
+        else openCalcPanel()
+      },
       onDetail: (name, box) => fillDetail(name, box),
       copyText: (text) => copyText(text),
       flash: (text, bad) => flash(text, bad),
@@ -1122,7 +1137,8 @@ function mountInstance(el, x, ctx = {}) {
         h('p', {
           class: 'pqv-help-text',
           text: 'Conditions: = != < <= > >=, IN (...), BETWEEN ... AND ..., LIKE, REGEXP, IS [NOT] NULL, ' +
-            'combined with AND, OR, NOT and parentheses. Functions: LOWER, UPPER, LENGTH, ABS, YEAR, MONTH, DAY. ' +
+            'combined with AND, OR, NOT and parentheses. Functions: LOWER, UPPER, LENGTH, ABS, ROUND, SQRT, LOG, YEAR, MONTH, DAY, ' +
+            'IF(condition, a, b), and SUM, MEAN, MIN, MAX across columns. Dates add and subtract in days. ' +
             'Text goes in single quotes. The query can use any column, shown or not, and applies on top of the column filters.',
         }),
         list)
@@ -1341,7 +1357,7 @@ function mountInstance(el, x, ctx = {}) {
 
     // ---- marker columns -------------------------------------------------
     const dataPrint = fingerprint(ds.n, ds.fields.map((f) => f.name), fpText)
-    // A protected file's marks and views stay in memory, so nothing about its
+    // A protected file's marks, formulas and views stay in memory, so nothing about its
     // data is left in the browser.
     const dataStore = x.enc ? createStore({ remember: false }).raw : store.raw
     const kept = x.enc || !store.remember ? 'kept until the page is closed' : 'saved in this browser'
@@ -1371,7 +1387,7 @@ function mountInstance(el, x, ctx = {}) {
       } catch {
         saved = null
       }
-      const cols = deserializeMarkers(saved, ds.n).filter((col) => !ds.has(col.name))
+      const cols = deserializeMarkers(saved, ds.n).filter((col) => !ds.has(col.name) && !calcs.has(col.name))
       for (const col of cols) {
         markers.set(col.name, col)
         picker.addField(markerField(col), false)
@@ -1420,39 +1436,266 @@ function mountInstance(el, x, ctx = {}) {
       await setSelected(picker.selected())
       if (state.queryCols.some((name) => !hasCol(name)) && queryInput.value.trim()) await runQuery()
     }
-    const renameMarker = async (from, to) => {
-      marksVer++
-      const col = markers.get(from)
-      markers.delete(from)
-      col.name = to
-      markers.set(to, col)
+    // Rename or delete a column added here, marked or calculated.
+    const renameAdded = async (from, to) => {
+      if (markers.has(from)) {
+        marksVer++
+        const col = markers.get(from)
+        markers.delete(from)
+        col.name = to
+        markers.set(to, col)
+        saveMarksSoon()
+      } else {
+        const c = calcs.get(from)
+        calcs.delete(from)
+        c.name = to
+        if (c.col) {
+          c.col.name = to
+          delete c.col._groups // these spell out conditions with its name
+        }
+        calcs.set(to, c)
+        saveCalcsSoon()
+      }
       const spec = state.specs.get(from)
       if (spec) {
         state.specs.delete(from)
         state.specs.set(to, spec)
       }
       for (const s of state.sort) if (s.name === from) s.name = to
-      if (state.figures.has(from)) {
-        state.figures.set(to, state.figures.get(from))
-        state.figures.delete(from)
+      for (const map of [state.figures, state.formats]) {
+        if (map.has(from)) {
+          map.set(to, map.get(from))
+          map.delete(from)
+        }
       }
+      state.pinned = state.pinned.map((name) => (name === from ? to : name))
       picker.renameField(from, to)
       counts.renameField(from, to)
       if (ctx.onRename) ctx.onRename(from, to)
       grid.widths.delete(from)
-      await setSelected(picker.selected())
-      saveMarksSoon()
+      await reselect()
     }
-    const deleteMarker = async (name) => {
-      marksVer++
-      markers.delete(name)
-      state.specs.delete(name)
-      state.figures.delete(name)
+    const deleteAdded = async (name) => {
+      if (markers.has(name)) {
+        marksVer++
+        markers.delete(name)
+        saveMarksSoon()
+      } else {
+        calcs.delete(name)
+        saveCalcsSoon()
+      }
+      for (const map of [state.specs, state.figures, state.formats]) map.delete(name)
+      grid.widths.delete(name)
       picker.removeField(name)
       counts.refreshFields()
       await reselect()
-      saveMarksSoon()
     }
+
+    // ---- calculated columns (calc.js) -----------------------------------
+    const calcsKey = 'calc.' + dataPrint
+    const calcsStore = { error: null }
+    const saveCalcs = () => {
+      try {
+        if (calcs.size) dataStore.setItem(calcsKey, serializeFormulas(Array.from(calcs.values())))
+        else dataStore.removeItem(calcsKey)
+        calcsStore.error = null
+      } catch {
+        calcsStore.error = 'Formulas could not be saved in this browser (storage is full or blocked).'
+      }
+    }
+    const saveCalcsSoon = debounce(saveCalcs, 400)
+    const calcField = (c) => ({ name: c.name, tag: c.tag, label: formulaLabel(c.text), calculated: true })
+    const calcDefs = () => Array.from(calcs.values(), ({ name, text, tag }) => ({ name, text, tag }))
+    const addCalcs = (defs) => {
+      for (const d of defs) {
+        if (calcs.has(d.name)) continue
+        calcs.set(d.name, { ...d, col: null, work: null })
+        picker.addField(calcField(d), false)
+      }
+    }
+    // Reads the columns a formula needs, then works it out for some rows or all.
+    const calculate = async (name, text, rows = null) => {
+      const read = readFormula(text, ownNames(), addedNames())
+      const used = new Map()
+      for (const need of read.names) used.set(need, await decode(need))
+      return buildCalculated(name, text, read, (need) => used.get(need), ds.n, { digits: x.digits || 7, rows })
+    }
+    const workOut = (c) => {
+      if (!c.work) {
+        const { text } = c
+        c.work = calculate(c.name, text)
+          .catch((err) => brokenCalculated(c.name, text, ds.n, String((err && (err.short || err.message)) || err)))
+          .then((col) => {
+            // Edited meanwhile: the newer formula's column is the one to keep.
+            if (c.text !== text) return workOut(c)
+            col.name = c.name
+            c.col = col
+            c.tag = typeTag(col)
+            return col
+          })
+      }
+      return c.work
+    }
+    /** Add a calculated column, or give one a new name or formula. The formula has been checked. */
+    const saveCalc = async (from, name, text) => {
+      if (from && from !== name) await renameAdded(from, name)
+      let c = calcs.get(name)
+      let lost = false
+      if (!c) {
+        c = { name, text, tag: '', col: null, work: null }
+        calcs.set(name, c)
+        await workOut(c)
+        picker.addField(calcField(c))
+      } else if (c.text !== text) {
+        const before = c.col ? c.col.type : null
+        Object.assign(c, { text, col: null, work: null })
+        await workOut(c)
+        // A filter on the old values means nothing for values of another kind.
+        const spec = state.specs.get(name)
+        if (spec && (before !== c.col.type || c.col.type === 'category')) {
+          lost = hasFilter(c.col, spec)
+          state.specs.delete(name)
+        }
+        picker.setLabel(name, formulaLabel(text))
+        grid.widths.delete(name)
+      }
+      picker.updateStats(c.col, true)
+      picker.setChart(name, c.col.error ? '' : chartFor(c.col))
+      counts.refreshFields()
+      const rerun = state.queryCols.includes(name) && queryInput.value.trim()
+      await setSelected(picker.selected())
+      if (rerun) await runQuery()
+      saveCalcsSoon()
+      return { col: c.col, lost }
+    }
+    // At the top of a calculated column's details in the list.
+    const calcActions = (name) => h('div', { class: 'pqv-calc-acts' },
+      h('code', { text: formulaLabel(calcs.get(name).text) }),
+      h('button', { class: 'pqv-link', type: 'button', text: 'Edit formula', onclick: () => openCalcPanel(name) }),
+      h('button', { class: 'pqv-link pqv-danger', type: 'button', text: 'Delete', onclick: () => removeCalc(name) }))
+    const removeCalc = async (name) => {
+      grid.closePop()
+      await deleteAdded(name)
+      flash(`Deleted '${name}'. Undo brings it back.`)
+    }
+
+    let calcDraft = null // a new column typed but not added, for when the panel is opened again
+    const openCalcPanel = (editing = null) => {
+      const now = editing ? { name: editing, text: calcs.get(editing).text } : calcDraft || { name: uniqueName('calc'), text: '' }
+      const name = h('input', { class: 'pqv-input', type: 'text', value: now.name, 'aria-label': 'Column name', spellcheck: 'false', autocomplete: 'off' })
+      const formula = h('textarea', {
+        class: 'pqv-input pqv-calc-text', rows: '3', 'aria-label': 'Formula', placeholder: "income / 1000\nIF(age >= 65, 'Older', 'Younger')",
+        spellcheck: 'false', autocomplete: 'off', autocapitalize: 'off',
+      })
+      formula.value = now.text
+      const insert = h('select', { class: 'pqv-input', 'aria-label': 'Insert a column' },
+        h('option', { value: '', text: 'Insert a column…' }), ownNames().map((f) => h('option', { value: f, text: f })))
+      insert.addEventListener('change', () => {
+        if (!insert.value) return
+        formula.setRangeText(formulaName(insert.value, ownNames()), formula.selectionStart, formula.selectionEnd, 'end')
+        insert.value = ''
+        formula.focus()
+        changed()
+      })
+      const msg = h('div', { class: 'pqv-mark-msg', 'aria-live': 'polite' })
+      const say = (text, bad = false) => {
+        msg.textContent = text
+        msg.classList.toggle('pqv-bad-text', bad)
+      }
+      const preview = h('div', { class: 'pqv-calc-preview' })
+      const saveBtn = h('button', { class: 'pqv-btn pqv-primary', type: 'button', text: editing ? 'Save' : 'Add column', onclick: () => save() })
+
+      let token = 0
+      // Works the formula out for the first rows shown, beside the columns it uses.
+      const check = async () => {
+        const mine = ++token
+        const text = formula.value
+        const problem = nameProblem(name.value.trim(), editing)
+        if (!text.trim()) {
+          preview.textContent = ''
+          saveBtn.disabled = true
+          say(calcsStore.error || '', !!calcsStore.error)
+          return false
+        }
+        let col
+        const rows = state.view.length ? state.view.slice(0, 5) : Uint32Array.from({ length: Math.min(5, ds.n) }, (_, i) => i)
+        let read
+        try {
+          read = readFormula(text, ownNames(), addedNames())
+          col = await calculate(name.value.trim() || 'new', text, rows)
+        } catch (err) {
+          if (mine !== token) return false
+          preview.textContent = ''
+          saveBtn.disabled = true
+          say(String((err && err.message) || err), true)
+          return false
+        }
+        if (mine !== token) return false
+        const beside = read.names.slice(0, 3).map(peekCol)
+        const cell = (c, i) => h('td', c.isNull[i] ? { class: 'pqv-isna', text: 'NA' } : { text: grid.displayCell(c, i, null) })
+        preview.replaceChildren(h('table', null,
+          h('thead', null, h('tr', null, beside.map((c) => h('th', { text: c.name })), h('th', { class: 'pqv-calc-new', text: name.value.trim() || 'new' }))),
+          h('tbody', null, Array.from(rows, (i, k) => h('tr', null, beside.map((c) => cell(c, i)), cell(col, k))))))
+        saveBtn.disabled = !!problem
+        say(problem || (state.view.length ? 'The first rows shown.' : 'The first rows of the data.'), !!problem)
+        return !problem
+      }
+      const checkSoon = debounce(check, 200)
+      const changed = () => {
+        if (!editing) calcDraft = { name: name.value, text: formula.value }
+        checkSoon()
+      }
+      const save = async () => {
+        checkSoon.cancel()
+        if (!(await check())) return
+        const to = name.value.trim()
+        saveBtn.disabled = true
+        const { lost } = await saveCalc(editing, to, formula.value.trim())
+        if (!editing) calcDraft = null
+        grid.closePop()
+        flash(`${editing ? 'Saved' : 'Added'} '${to}'.${lost ? ' Its filter was taken off, because its values changed.' : ''}`)
+      }
+      for (const box of [name, formula]) {
+        box.addEventListener('input', changed)
+        box.addEventListener('keydown', (e) => {
+          // Shift+Enter starts a new line in a long formula.
+          if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return
+          e.preventDefault()
+          save()
+        })
+      }
+      const line = (what, text) => h('li', null, h('code', { text: what }), ' ' + text)
+      const pop = h('div', { class: 'pqv-pop pqv-calcpanel', role: 'dialog', 'aria-label': 'Calculated column' },
+        h('div', { class: 'pqv-pop-title', text: editing ? 'Edit the calculated column' : 'Add a calculated column' }),
+        h('div', { class: 'pqv-mark-body' },
+          h('label', { class: 'pqv-mark-row' }, h('span', { text: 'Name' }), name),
+          h('div', { class: 'pqv-mark-row pqv-calc-row' }, h('span', { text: 'Formula' }), formula),
+          h('div', { class: 'pqv-mark-row' }, h('span'), insert),
+          msg,
+          preview,
+          h('div', { class: 'pqv-mark-actions' }, saveBtn,
+            editing ? h('button', { class: 'pqv-link pqv-danger', type: 'button', text: 'Delete column', onclick: () => removeCalc(editing) }) : null),
+          h('details', { class: 'pqv-calc-help' },
+            h('summary', { text: 'What a formula can use' }),
+            h('ul', null,
+              line('+ - * /', 'and parentheses'),
+              line('SUM(a, b)', 'MEAN, MIN and MAX too: across columns, row by row'),
+              line('IF(age >= 65, \'Older\', \'Younger\')', 'one value or another; a condition alone gives TRUE or FALSE'),
+              line('ROUND(x, 2)', 'ABS, SQRT, LOG(x) (natural) and LOG(x, 10)'),
+              line('YEAR(date)', 'MONTH and DAY; date2 - date1 gives days, date + 7 a week later'),
+              line('UPPER(text)', 'LOWER and LENGTH')))),
+        h('p', {
+          class: 'pqv-opt-note',
+          text: 'With + - * / a missing value gives a missing result. SUM, MEAN, MIN and MAX skip missing values. ' +
+            `Formulas are ${kept}; Export includes the column.`,
+        }))
+      // The button in the list, or the toolbar's when the list is closed.
+      grid.openPop(picker.calcBtn.getClientRects().length ? picker.calcBtn : pickerBtn, pop, now.text ? formula : name)
+      if (document.activeElement === name) name.select()
+      check()
+    }
+    api.openCalcPanel = openCalcPanel
+    api.calculated = () => calcDefs()
 
     let lastMarker = null
     let lastValue = '1'
@@ -1533,7 +1776,7 @@ function mountInstance(el, x, ctx = {}) {
           if (!from || to === from) return
           const problem = nameProblem(to, from)
           if (problem) return fail(problem)
-          await renameMarker(from, to)
+          await renameAdded(from, to)
           lastMarker = to
           openMarkPanel(`Renamed '${from}' to '${to}'.`)
         },
@@ -1551,7 +1794,7 @@ function mountInstance(el, x, ctx = {}) {
               class: 'pqv-link pqv-danger', type: 'button', text: 'Delete',
               onclick: async () => {
                 const name = select.value
-                await deleteMarker(name)
+                await deleteAdded(name)
                 openMarkPanel(`Deleted '${name}'.`)
               },
             }),
@@ -1827,7 +2070,7 @@ function mountInstance(el, x, ctx = {}) {
     // ---- undo / redo ------------------------------------------------------
     // Each step is a snapshot of what decides the table: the columns and
     // their order, every filter, the search, the WHERE query, the sort and
-    // the marker columns. A burst of typing counts as one step.
+    // the columns added here. A burst of typing counts as one step.
     const HISTORY_MAX = 100
     const history = { past: [], current: null, future: [], busy: false }
     let marksSnap = null
@@ -1856,10 +2099,11 @@ function mountInstance(el, x, ctx = {}) {
         formats: Array.from(state.formats, ([n, f]) => [n, { ...f }]),
         figures: Array.from(state.figures),
         marks: snapshotMarks(),
+        calcs: calcDefs(),
       }
       snap.sig = JSON.stringify([
         order, specs.map(([n, sp]) => [n, { ...sp, codes: sp.codes ? Array.from(sp.codes).sort((a, b) => a - b) : null }]),
-        snap.search, snap.searchRegex, snap.searchInvert, snap.query, snap.queryInvert, snap.sort, snap.pinned, snap.formats, snap.figures, snap.marks.ver,
+        snap.search, snap.searchRegex, snap.searchInvert, snap.query, snap.queryInvert, snap.sort, snap.pinned, snap.formats, snap.figures, snap.marks.ver, snap.calcs.map((c) => [c.name, c.text]),
       ])
       return snap
     }
@@ -1867,7 +2111,7 @@ function mountInstance(el, x, ctx = {}) {
       undoBtn.disabled = !history.past.length
       redoBtn.disabled = !history.future.length
       const key = /Mac|iPhone|iPad/.test(navigator.platform || '') ? '⌘' : 'Ctrl+'
-      undoBtn.title = `Undo the last change to columns, filters, search, query, sort or marks (${key}Z)`
+      undoBtn.title = `Undo the last change to columns, filters, search, query, sort, marks or formulas (${key}Z)`
       redoBtn.title = `Redo (${key}Shift+Z)`
       undoBtn.setAttribute('aria-label', 'Undo')
       redoBtn.setAttribute('aria-label', 'Redo')
@@ -1887,6 +2131,14 @@ function mountInstance(el, x, ctx = {}) {
       history.busy = true
       try {
         grid.closePop()
+        // Calculated columns that were not there, or had another formula.
+        const formulas = new Map(snap.calcs.map((c) => [c.name, c.text]))
+        for (const c of Array.from(calcs.values())) {
+          if (formulas.get(c.name) === c.text) continue
+          calcs.delete(c.name)
+          grid.widths.delete(c.name)
+          picker.removeField(c.name)
+        }
         if (snap.marks.ver !== marksVer) {
           const keep = new Set(snap.marks.cols.map((c) => c.name))
           for (const name of Array.from(markers.keys())) {
@@ -1916,14 +2168,17 @@ function mountInstance(el, x, ctx = {}) {
           }
           marksVer = snap.marks.ver
           marksSnap = snap.marks
-          counts.refreshFields()
           saveMarksSoon()
         }
+        addCalcs(snap.calcs)
+        saveCalcsSoon()
+        counts.refreshFields()
         await applyTableState({
           ...snap,
           specs: new Map(snap.specs.map(([n, sp]) => [n, { ...sp, codes: sp.codes ? new Set(sp.codes) : null }])),
         })
         for (const col of markers.values()) picker.setChart(col.name, chartFor(col))
+        for (const name of calcs.keys()) decode(name) // for its line in the list
       } finally {
         recordSoon.cancel()
         history.busy = false
@@ -2036,14 +2291,18 @@ function mountInstance(el, x, ctx = {}) {
         return false
       }
     }
-    // After the shell cleared what Plank saved: drop this tab's marks, saved
-    // views and appearance choices too, so nothing is written back.
+    // After the shell cleared what Plank saved: drop this tab's marks,
+    // calculated columns, saved views and appearance choices too, so nothing
+    // is written back.
     api.forgetSaved = async () => {
       grid.closePop()
       resetLook()
-      for (const name of Array.from(markers.keys())) await deleteMarker(name)
+      for (const name of addedNames()) await deleteAdded(name)
+      calcDraft = null
       saveMarksSoon.cancel()
       saveMarks()
+      saveCalcsSoon.cancel()
+      saveCalcs()
       savedViews = []
       saveViews()
       updateViewLabel()
@@ -2136,7 +2395,18 @@ function mountInstance(el, x, ctx = {}) {
       active: () => activeView,
       apply: (name) => (viewNamed(name) ? applyView(viewNamed(name)) : Promise.reject(new Error(`No view called '${name}'`))),
       save: (name) => saveView(name),
-      rCode: () => viewToR(currentView(), currentParts().join(' AND '), activeView || ''),
+      rCode: () => {
+        const added = new Set(addedNames())
+        const { view, left, filtered } = viewWithout(currentView(), added)
+        // R's data does not have the columns added here, so nothing may name them.
+        const used = state.queryMask !== null ? state.queryCols.filter((name) => added.has(name)) : []
+        const where = currentParts({ added, query: !used.length }).join(' AND ')
+        const notes = []
+        if (left.length) notes.push(`Left out, because only this browser has them: ${left.join(', ')}`)
+        if (filtered.length) notes.push(`Left out with them: the filter on ${filtered.join(', ')}`)
+        if (used.length) notes.push(`Left out: the WHERE query, which uses ${used.join(', ')}`)
+        return viewToR(view, where, activeView || '', notes)
+      },
     }
 
     const openViewsPanel = (message = '', bad = false) => {
@@ -2263,7 +2533,7 @@ function mountInstance(el, x, ctx = {}) {
         msg,
         list,
         h('div', { class: 'pqv-pop-foot pqv-views-foot' }, rBtn,
-          h('span', { class: 'pqv-opt-note', text: 'A view keeps columns, filters, search, WHERE, sort, counts and the summary row. Marks are not part of views.' })))
+          h('span', { class: 'pqv-opt-note', text: 'A view keeps columns, filters, search, WHERE, sort, counts and the summary row. Marks and formulas are not part of views.' })))
       grid.openPop(viewsBtn, pop, nameInput)
     }
     api.openViewsPanel = openViewsPanel
@@ -2451,6 +2721,8 @@ function mountInstance(el, x, ctx = {}) {
       if (ctx.openCross) add('Cross-table: two columns, with totals', () => openCross())
       add(prefs.summary ? 'Hide the summary row' : 'Summary row: a figure for each column', () => doShortcut('summary'), 'S')
       add('Mark the filtered rows…', () => markBtn.click())
+      add('Add a calculated column…', () => openCalcPanel())
+      for (const name of calcs.keys()) add(`Edit the formula of ${name}…`, () => openCalcPanel(name))
       add('Views…', () => doShortcut('views'), 'V')
       add('Appearance…', () => doShortcut('appearance'), 'A')
       add(prefs.minimal ? 'Leave the minimal view' : 'Minimal view: just the table', () => doShortcut('minimal'), 'M')
@@ -2587,6 +2859,12 @@ function mountInstance(el, x, ctx = {}) {
     }
 
     const initial = defaultColumns.slice()
+    try {
+      addCalcs(deserializeFormulas(dataStore.getItem(calcsKey), (name) => ds.has(name)))
+    } catch {
+      // storage is blocked: none were kept
+    }
+    initial.push(...calcs.keys())
     for (const col of restoreMarks()) initial.push(col.name)
     counts.refreshFields()
     picker.setSelected(initial.filter(hasCol))
@@ -2713,7 +2991,7 @@ export function mount(el, x, opts = {}) {
   }
   const getColumns = () => {
     const s = shownState()
-    return s ? s.cols.map((c) => ({ name: c.name, type: columnType(c), label: c.label || null, marker: !!c.marker })) : null
+    return s ? s.cols.map((c) => ({ name: c.name, type: columnType(c), label: c.label || null, marker: !!c.marker, calculated: !!c.calculated })) : null
   }
   const getRows = (o = {}) => {
     const s = shownState()
@@ -2949,7 +3227,7 @@ export function mount(el, x, opts = {}) {
   // saved keys under this prefix, then each open tab's marks, views and look.
   const clearSaved = async ({ confirm = true } = {}) => {
     if (confirm && !window.confirm('Clear what Plank saved in this browser? This removes your appearance choices, ' +
-      'marks and saved views for every file, and cannot be undone.')) return false
+      'marks, calculated columns and saved views for every file, and cannot be undone.')) return false
     store.clear()
     override.look = {}
     delete override.minimal

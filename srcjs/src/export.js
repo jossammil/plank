@@ -378,7 +378,7 @@ function writeColumn(w, col, view) {
   const n = view.length
   const attrs = []
   let flags = 0
-  if (col.label && !col.marker) attrs.push(['label', () => writeStrings(w, [col.label])])
+  if (col.label && !col.marker && !col.calculated) attrs.push(['label', () => writeStrings(w, [col.label])])
 
   if (col.rowNumber || (col.type === 'number' && int32Column(col, view))) {
     w.int(SXP.INT | (attrs.length ? HAS_ATTR : 0))

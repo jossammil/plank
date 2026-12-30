@@ -372,6 +372,40 @@
       "Total": 100
     }
   },
+  "calc_ratio": {
+    "missing": 10759,
+    "sum": 121328014.588334,
+    "over": 41704
+  },
+  "calc_row_mean": {
+    "missing": 0,
+    "sum": 2000055.95300001,
+    "over": 21770
+  },
+  "calc_row_max": {
+    "missing": 0,
+    "sum": 2989664.05499998,
+    "over": 24925
+  },
+  "calc_days": {
+    "missing": 3000,
+    "sum": 53143523,
+    "over": 52697
+  },
+  "calc_log": {
+    "missing": 8000,
+    "sum": 993672.94665919,
+    "over": 35615
+  },
+  "calc_group": {
+    "NA": 3000,
+    "Older": 38775,
+    "Younger": 58225
+  },
+  "calc_group_income": {
+    "Older": 62482.01,
+    "Younger": 62725.58
+  },
   "west_income_sum": 1435638435.94,
   "west_age_na": 748,
   "west_visit_first": "2023-03-18",

@@ -1237,6 +1237,177 @@ check('counts button released', await countsBtn.getAttribute('aria-pressed'), 'f
   await settle()
 }
 
+// ---- calculated columns ------------------------------------------------------------
+{
+  const panel = page.locator('.pqv-calcpanel')
+  const nameBox = panel.getByLabel('Column name', { exact: true })
+  const formula = panel.getByLabel('Formula', { exact: true })
+  const say = panel.locator('.pqv-mark-msg')
+  const ask = () => page.waitForTimeout(350 * slow)
+  const plank = (fn, arg) => page.evaluate(([f, a]) => (0, eval)(`(${f})`)(document.querySelector('.pqv').plank, a), [String(fn), arg])
+  const type = async (name, text) => {
+    if (name) await nameBox.fill(name)
+    await formula.fill(text)
+    await ask()
+  }
+  const add = async (name, text) => {
+    await page.locator('.pqv-pcalc').click()
+    await type(name, text)
+    await panel.locator('.pqv-primary').click()
+    await step()
+  }
+  // The column as R worked it out: missing values, their sum, and rows over a limit.
+  const agrees = async (name, want, over) => {
+    const got = await plank((pl, n) => {
+      const c = pl.state.cols.find((x) => x.name === n)
+      let sum = 0
+      for (let i = 0; i < c.n; i++) if (!c.isNull[i]) sum += c.num[i]
+      return { missing: c.nullCount, sum }
+    }, name)
+    await query(`${name} > ${over}`)
+    await step()
+    check(`${name} matches R: missing values, sum, rows over ${over}`, [got.missing, Math.abs(got.sum / want.sum - 1) < 1e-9, await count()].join(), [want.missing, true, want.over].join())
+    await clear()
+  }
+
+  await page.locator('.pqv-pcalc').click()
+  check('the panel starts with a name to type over', [await nameBox.inputValue(), await page.evaluate(() => getSelection().toString() || document.activeElement.value)].join(), 'calc,calc')
+  check('nothing to add until there is a formula', await panel.locator('.pqv-primary').isDisabled(), true)
+  await type('ratio', 'income / agee')
+  check('a mistake is said plainly', [await say.textContent(), await panel.locator('.pqv-primary').isDisabled()].join('|'), "Unknown column 'agee' (at character 10)|true")
+  await type('region', 'income / age')
+  check('a name already taken is refused', await say.textContent(), "There is already a column called 'region'.")
+  await type('ratio', 'income / age')
+  check('the preview shows the columns it uses and the result', (await panel.locator('.pqv-calc-preview th').allTextContents()).join(), 'income,age,ratio')
+  const first = await panel.locator('.pqv-calc-preview tbody tr').first().locator('td').allTextContents()
+  check('and the first rows', Math.abs(first[0].replace(/,/g, '') / first[1] / first[2] - 1) < 1e-5, true)
+  // closing the panel keeps what was typed
+  await page.keyboard.press('Escape')
+  await page.locator('.pqv-pcalc').click()
+  check('a formula half written is still there', [await nameBox.inputValue(), await formula.inputValue()].join('|'), 'ratio|income / age')
+  await formula.press('Enter')
+  await step()
+  check('Enter adds the column at the end of the table', await plank((pl) => pl.state.cols.at(-1).name), 'ratio')
+  check('its header and its line in the list are marked fx', [await hcell('ratio').locator('.pqv-fx').textContent(), await page.locator('.pqv-pitem[data-name="ratio"] .pqv-fx').textContent(), await page.locator('.pqv-pitem[data-name="ratio"] .pqv-tag').textContent()].join(), 'fx,fx,dbl')
+  check('the column count includes it', await page.locator('.pqv-toolbar .pqv-btn').first().textContent(), await plank((pl) => `Columns ${pl.state.cols.length}/${pl.picker.items.size}`))
+  await agrees('ratio', expected.calc_ratio, 1000)
+  await add('row_mean', 'MEAN(measure_01, measure_02, measure_03)')
+  await agrees('row_mean', expected.calc_row_mean, 21)
+  await add('row_max', 'MAX(measure_01, measure_02, measure_03)')
+  await agrees('row_max', expected.calc_row_max, 32)
+  await add('days', "visit_date - '2022-01-01'")
+  await agrees('days', expected.calc_days, 500)
+  await add('log_income', 'LOG(income)')
+  await agrees('log_income', expected.calc_log, 11)
+
+  // text and conditions: filter, count, sort
+  await add('age_group', "IF(age >= 65, 'Older', 'Younger')")
+  await hcell('age_group').locator('.pqv-levels').click()
+  const older = page.locator('.pqv-pop-item', { hasText: 'Older' })
+  check('its checklist counts match R', await older.locator('.pqv-pop-count').textContent(), expected.calc_group.Older.toLocaleString('en-US'))
+  await page.locator('.pqv-pop-item', { hasText: 'Younger' }).click()
+  await settle()
+  check('filtering by it', await count(), expected.calc_group.Older)
+  check('R code leaves these columns out, and says so', await plank((pl) => {
+    const code = pl.views.rCode()
+    return [code.includes('# Left out, because only this browser has them: ratio, row_mean, row_max, days, log_income, age_group'), code.includes('# Left out with them: the filter on age_group'), /columns = .*(ratio|age_group)/.test(code)].join()
+  }), 'true,true,false')
+  await page.keyboard.press('Escape')
+  await clear()
+  await page.keyboard.press('k')
+  await settle()
+  await csel('Count rows by').selectOption('age_group')
+  await csel('Value column').selectOption('income')
+  await settle()
+  check('counted by it, the means match R', await page.locator('.pqv-counts tbody tr').evaluateAll((rows) => rows.map((r) => r.children[0].textContent).sort().join()), 'NA,Older,Younger')
+  const means = await page.locator('.pqv-counts').innerText()
+  check('mean income per group', [expected.calc_group_income.Older, expected.calc_group_income.Younger].every((v) => means.includes(v.toFixed(2)) || means.includes(String(v))), true)
+  await csel('Value column').selectOption('')
+  await csel('Count rows by').selectOption('region')
+  await page.keyboard.press('Escape')
+  await page.locator('.pqv-counts-tools button').last().click()
+  await settle()
+
+  // exports hold it like any other column
+  await query("region = 'West' AND age = 40")
+  await step()
+  const csv = readFileSync(await (await exportAs('csv')).path(), 'utf8').trim().split(/\r?\n/)
+  check('CSV has the new columns, and no row numbers for them', csv[0].replace(/"/g, ''), await plank((pl) => pl.state.cols.map((c) => c.name).join()))
+  check('with their values', csv.slice(1).every((l) => l.endsWith(',Younger')), true)
+  await clear()
+
+  // renaming, a new formula, and undo
+  const item = page.locator('.pqv-pitem[data-name="age_group"]')
+  await item.locator('.pqv-pmain').click()
+  await settle()
+  check('its details give the formula', await item.locator('.pqv-calc-acts code').textContent(), "= IF(age >= 65, 'Older', 'Younger')")
+  await item.locator('.pqv-calc-acts button', { hasText: 'Edit formula' }).click()
+  check('editing starts from what it has', [await nameBox.inputValue(), await formula.inputValue()].join('|'), "age_group|IF(age >= 65, 'Older', 'Younger')")
+  await type('retired', 'age >= 65')
+  await panel.locator('.pqv-primary').click()
+  await step()
+  check('a new name and formula', await plank((pl) => { const c = pl.state.cols.at(-1); return [c.name, c.type].join() }), 'retired,boolean')
+  await query('retired')
+  await step()
+  check('the WHERE query can use it', await count(), expected.calc_group.Older)
+  await query('')
+  await step()
+  await page.evaluate(() => document.querySelector('.pqv').plank.undo())
+  await step()
+  await page.evaluate(() => document.querySelector('.pqv').plank.undo())
+  await step()
+  await page.evaluate(() => document.querySelector('.pqv').plank.undo())
+  await step()
+  check('undo goes back to the old formula', await plank((pl) => { const c = pl.state.cols.at(-1); return [c.name, c.type, pl.state.view.length].join() }), 'age_group,category,100000')
+
+  // marks and calculated columns are not used in formulas
+  await page.locator('.pqv-pcalc').click()
+  await type('again', 'ratio * 2')
+  check('a formula uses the file\'s own columns only', (await say.textContent()).startsWith("'ratio' was added here; a formula can only use the file's own columns"), true)
+  await panel.getByLabel('Insert a column').selectOption('score')
+  await ask()
+  check('Insert a column writes its name', await formula.inputValue(), 'ratio * 2score')
+  await type('again', 'score')
+  await page.keyboard.press('Escape')
+
+  // kept for the next visit
+  const storageOk = await page.evaluate(() => { try { localStorage.setItem('plank.t', '1'); localStorage.removeItem('plank.t'); return true } catch { return false } })
+  await page.waitForTimeout(600 * slow)
+  if (storageOk) {
+    check('formulas are saved, not values', await page.evaluate(() => {
+      const key = Object.keys(localStorage).find((k) => k.startsWith('plank.calc.'))
+      return JSON.parse(localStorage.getItem(key)).cols.map((c) => c.name + ' ' + c.tag).join()
+    }), 'ratio dbl,row_mean dbl,row_max dbl,days int,log_income dbl,age_group chr')
+  }
+  // deleting, from the details and through undo
+  for (const name of ['row_mean', 'row_max', 'days', 'log_income', 'age_group', 'ratio']) {
+    const it = page.locator(`.pqv-pitem[data-name="${name}"]`)
+    if (!(await it.locator('.pqv-calc-acts').isVisible())) await it.locator('.pqv-pmain').click()
+    await it.locator('.pqv-calc-acts button', { hasText: 'Delete' }).click()
+    await settle()
+  }
+  await step()
+  check('deleted', await plank((pl) => [pl.calculated().length, pl.picker.items.has('ratio')].join()), '0,false')
+  await undoBtn.click()
+  await step()
+  check('undo brings them back', await plank((pl) => pl.calculated().some((c) => c.name === 'ratio') && pl.state.cols.some((c) => c.name === 'ratio' && c.nullCount > 0)), true)
+  await plank((pl) => pl.redo())
+  await step()
+  check('redo deletes again', await plank((pl) => pl.picker.items.has('ratio')), false)
+  await page.waitForTimeout(600 * slow)
+  if (storageOk) check('and nothing stays saved', await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('plank.calc.')).length), 0)
+  // the palette, with the list closed
+  const palette = page.locator('.pqv-palette input')
+  await page.locator('.pqv-scroller').focus()
+  await page.keyboard.press('ControlOrMeta+k')
+  await palette.fill('calculated')
+  await page.keyboard.press('Enter')
+  await settle()
+  check('the palette opens the panel, with what was typed before', [await panel.isVisible(), await formula.inputValue()].join(), 'true,score')
+  await type('calc', '')
+  await page.keyboard.press('Escape')
+}
+
 // ---- views ----------------------------------------------------------------------
 const viewsBtn = page.locator('.pqv-toolbar .pqv-viewsbtn')
 const vpanel = page.locator('.pqv-viewspanel')
@@ -2674,8 +2845,14 @@ await phone.close()
   await p.locator('.pqv-toolbar .pqv-btn', { hasText: 'Views' }).click()
   check('unlocked: views are kept for the session only', await p.locator('.pqv-views-group').last().textContent(), 'Saved until the page is closed')
   await p.keyboard.press('Escape')
+  await p.locator('.pqv-pcalc').click()
+  check('unlocked: formulas are kept for the session only', (await p.locator('.pqv-calcpanel .pqv-opt-note').textContent()).includes('Formulas are kept until the page is closed'), true)
+  await p.locator('.pqv-calcpanel').getByLabel('Formula', { exact: true }).fill('age * 2')
+  await p.locator('.pqv-calcpanel .pqv-primary').click()
+  await p.waitForTimeout(700 * slow)
+  check('unlocked: a calculated column works', await p.evaluate(() => document.querySelector('.pqv').plank.state.cols.at(-1).name), 'calc')
   check('unlocked: nothing about the data in browser storage', await p.evaluate(() =>
-    Object.keys(window.localStorage).filter((k) => /^plank\.(marks|views)\./.test(k)).length), 0)
+    Object.keys(window.localStorage).filter((k) => /^plank\.(marks|views|calc)\./.test(k)).length), 0)
   await ctx.close()
 }
 

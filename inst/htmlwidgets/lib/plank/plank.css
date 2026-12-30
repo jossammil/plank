@@ -1011,6 +1011,121 @@ select.pqv-input {
   outline-offset: -2px;
 }
 
+/* calculated columns */
+.pqv-fx {
+  flex: none;
+  color: var(--pqv-accent);
+  font: italic 600 11px/15px Georgia, "Times New Roman", serif;
+}
+
+.pqv-hname > .pqv-fx {
+  margin-right: 5px;
+}
+
+.pqv-calc-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  margin-bottom: 8px;
+}
+
+.pqv-calc-acts code {
+  flex: 1 0 100%;
+  overflow-wrap: anywhere;
+  color: var(--pqv-muted);
+  font-size: 11px;
+}
+
+.pqv-calcpanel {
+  width: 420px;
+  max-width: calc(100% - 8px);
+}
+
+/* the panel scrolls; its parts keep their height */
+.pqv-calcpanel .pqv-mark-body > * {
+  flex: none;
+}
+
+.pqv-mark-row.pqv-calc-row {
+  align-items: flex-start;
+}
+
+.pqv-calc-row > span:first-child {
+  padding-top: 6px;
+}
+
+.pqv-mark-row .pqv-calc-text {
+  height: auto;
+  min-height: 62px;
+  padding: 6px 8px;
+  font: 12px/17px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  resize: vertical;
+}
+
+.pqv-calc-preview {
+  overflow-x: auto;
+}
+
+.pqv-calc-preview table {
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pqv-calc-preview th,
+.pqv-calc-preview td {
+  max-width: 160px;
+  padding: 2px 10px 2px 0;
+  overflow: hidden;
+  border-bottom: 1px solid var(--pqv-line);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pqv-calc-preview th {
+  color: var(--pqv-muted);
+  font-weight: 600;
+}
+
+.pqv-calc-preview .pqv-calc-new {
+  color: var(--pqv-accent);
+}
+
+.pqv-calc-preview td:last-child {
+  font-weight: 600;
+}
+
+.pqv-calc-help {
+  font-size: 12px;
+}
+
+.pqv-calc-help summary {
+  color: var(--pqv-accent);
+  cursor: pointer;
+}
+
+.pqv-calc-help ul {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pqv-calc-help li {
+  padding: 2px 0;
+  color: var(--pqv-muted);
+}
+
+.pqv-calc-help code {
+  color: var(--pqv-fg);
+}
+
+.pqv-calcpanel .pqv-opt-note {
+  margin: 0;
+  padding: 4px 12px 10px;
+}
+
 .pqv-status-or {
   text-decoration: underline dotted;
   text-underline-offset: 3px;
@@ -1077,6 +1192,10 @@ select.pqv-input {
   min-height: 16px;
   color: var(--pqv-muted);
   font-size: 12px;
+}
+
+.pqv-mark-msg.pqv-bad-text {
+  color: var(--pqv-bad);
 }
 
 .pqv-mark-manage {

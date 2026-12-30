@@ -18,6 +18,8 @@ const GRIP = '<svg viewBox="0 0 8 14" width="8" height="14" aria-hidden="true" f
   + '<circle cx="2" cy="7" r="1.1"/><circle cx="6" cy="7" r="1.1"/>'
   + '<circle cx="2" cy="11" r="1.1"/><circle cx="6" cy="11" r="1.1"/></g></svg>'
 
+const itemTitle = (name, label) => (label ? `${name}: ${label}\n` : '') + 'Click for details, drag to place in the table'
+
 export class Picker {
   /**
    * @param {HTMLElement} host
@@ -29,6 +31,7 @@ export class Picker {
    * @param {HTMLElement} [opts.root] element that hosts the chart tooltip
    * @param {number} [opts.width] starting panel width in pixels
    * @param {(width: number) => void} [opts.onWidth] called after the user resizes the panel
+   * @param {() => void} [opts.onCalc] open the panel that adds a calculated column
    */
   constructor(host, opts) {
     this.opts = opts
@@ -114,6 +117,12 @@ export class Picker {
     for (const f of opts.fields) this.addItem(f)
     this.allCopy = this.copyButton(() => this.selected(), 'selected')
 
+    this.calcBtn = h('button', {
+      class: 'pqv-link pqv-pcalc', type: 'button', text: '+ Calculated column', 'aria-haspopup': 'dialog', 'aria-expanded': 'false',
+      title: 'Add a column worked out from the others with a formula, such as income / 1000',
+      onclick: () => opts.onCalc && opts.onCalc(),
+    })
+
     host.append(
       h('div', { class: 'pqv-ptop' },
         this.search,
@@ -128,7 +137,8 @@ export class Picker {
             onclick: () => this.setAll(false, false),
           }),
           this.allCopy),
-        this.foundBar),
+        this.foundBar,
+        h('div', { class: 'pqv-pactions' }, this.calcBtn)),
       this.list)
 
     // Resize from the right edge; double-click toggles a wide list.
@@ -222,9 +232,9 @@ export class Picker {
     grip.innerHTML = GRIP
     const main = h('div', {
       class: 'pqv-pmain', tabindex: '0', role: 'button', 'aria-expanded': 'false',
-      title: (f.label ? `${f.name}: ${f.label}\n` : '') + 'Click for details, drag to place in the table',
+      title: itemTitle(f.name, f.label),
     },
-    h('div', { class: 'pqv-pline' }, nameEl, tag),
+    h('div', { class: 'pqv-pline' }, nameEl, f.calculated ? h('span', { class: 'pqv-fx', title: 'Calculated column', text: 'fx' }) : null, tag),
     stats,
     chart)
     main.dataset.name = f.name
@@ -240,7 +250,7 @@ export class Picker {
     return it
   }
 
-  /** Add a column created in the browser (a marker), selected unless told otherwise. */
+  /** Add a column created in the browser (marked or calculated), selected unless told otherwise. */
   addField(f, select = true) {
     if (this.items.has(f.name)) return
     this.addItem(f)
@@ -268,10 +278,17 @@ export class Picker {
     it.row.dataset.name = to
     it.main.dataset.name = to
     it.nameEl.textContent = to
-    it.main.title = 'Click for details, drag to place in the table'
-    it.lower = (to + ' ' + it.label).toLowerCase()
+    this.setLabel(to, it.label)
     this.fileOrder = this.fileOrder.map((x) => (x === from ? to : x))
     this.order = this.order.map((x) => (x === from ? to : x))
+  }
+
+  setLabel(name, label) {
+    const it = this.items.get(name)
+    if (!it) return
+    it.label = label
+    it.main.title = itemTitle(name, label)
+    it.lower = (name + ' ' + label).toLowerCase()
   }
 
   selected() {
