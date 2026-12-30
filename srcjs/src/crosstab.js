@@ -7,7 +7,7 @@ import { readAppearance, applyAppearance } from './appearance.js'
 import { BINS, STATS, defaultBin, groupKey } from './summary.js'
 import { SHARES, MAX_COLS, needsValue, buildPivot, sortPivotRows, cellFormat, pivotColumns, pivotText, pivotCondition } from './pivot.js'
 import { tableToColumns } from './table.js'
-import { buildColumn } from './store.js'
+import { buildColumn, columnProblem } from './store.js'
 import { VALUE_TAGS, csvField } from './counts.js'
 
 const PAGE = 300
@@ -189,7 +189,7 @@ export function mountCrossTable(el, config, ctx) {
     }
     if (now !== token || dead) return
     const bad = cols.find((c) => c && c.error)
-    if (bad) return fail(`Column '${bad.name}' could not be decoded: ${bad.error}`)
+    if (bad) return fail(columnProblem(bad))
     const [rowCol, colCol, valueCol] = cols
     const t = performance.now()
     const rowKey = groupKey(rowCol, fillBins(rowBin, rowCol, 0))

@@ -1360,27 +1360,137 @@ check('counts button released', await countsBtn.getAttribute('aria-pressed'), 'f
   await step()
   check('undo goes back to the old formula', await plank((pl) => { const c = pl.state.cols.at(-1); return [c.name, c.type, pl.state.view.length].join() }), 'age_group,category,100000')
 
-  // marks and calculated columns are not used in formulas
   await page.locator('.pqv-pcalc').click()
   await type('again', 'ratio * 2')
-  check('a formula uses the file\'s own columns only', (await say.textContent()).startsWith("'ratio' was added here; a formula can only use the file's own columns"), true)
   await panel.getByLabel('Insert a column').selectOption('score')
   await ask()
   check('Insert a column writes its name', await formula.inputValue(), 'ratio * 2score')
   await type('again', 'score')
   await page.keyboard.press('Escape')
 
+  // formulas that use other calculated columns
+  const lineOf = (name) => page.locator(`.pqv-pitem[data-name="${name}"]`)
+  const openLine = async (name) => {
+    if (!(await lineOf(name).locator('.pqv-calc-acts').isVisible())) await lineOf(name).locator('.pqv-pmain').click()
+    await settle()
+  }
+  const edits = async (name) => {
+    await openLine(name)
+    await lineOf(name).locator('.pqv-calc-acts button', { hasText: 'Edit formula' }).click()
+  }
+  const undo = async () => {
+    await page.evaluate(() => document.querySelector('.pqv').plank.undo())
+    await step()
+  }
+  // Queries typed along the way are steps of their own.
+  const undoUntil = async (fn) => {
+    for (let k = 0; k < 12 && !(await plank(fn)); k++) await undo()
+  }
+  const times = (k) => ({ missing: expected.calc_ratio.missing, sum: expected.calc_ratio.sum * k, over: expected.calc_ratio.over })
+  await add('double', 'ratio * 2')
+  await agrees('double', times(2), 2000)
+  await add('four', 'double + ratio * 2')
+  await agrees('four', times(4), 4000)
+  await edits('ratio')
+  check('Insert a column leaves out itself and what is worked out from it', await panel.locator('.pqv-input optgroup option').evaluateAll((os) => os.map((o) => o.value).join()), 'row_mean,row_max,days,log_income,age_group')
+  await type('', 'four / 2')
+  check('a formula cannot go round in a circle', [await say.textContent(), await panel.locator('.pqv-primary').isDisabled()].join('|'), "'ratio' cannot use 'four', which is worked out from 'ratio'|true")
+  await type('', 'ratio + 1')
+  check('or use itself', await say.textContent(), "'ratio' cannot use itself")
+  await type('', 'income / age * 10')
+  await panel.locator('.pqv-primary').click()
+  await step()
+  await agrees('four', times(40), 40000)
+  await undoUntil((pl) => pl.calculated().find((c) => c.name === 'ratio').text === 'income / age')
+  await agrees('four', times(4), 4000)
+  await edits('ratio')
+  await type('per year', 'income / age')
+  await panel.locator('.pqv-primary').click()
+  await step()
+  check('formulas follow a new name', await plank((pl) => pl.calculated().slice(-3).map((c) => c.name + ' = ' + c.text).sort().join('; ')), 'double = "per year" * 2; four = double + "per year" * 2; per year = income / age')
+  await agrees('four', times(4), 4000)
+  await undoUntil((pl) => pl.calculated().some((c) => c.name === 'ratio'))
+
+  // deleting one that others need
+  await openLine('ratio')
+  await lineOf('ratio').locator('.pqv-calc-acts button', { hasText: 'Delete' }).click()
+  check('deleting a column others need asks first', await lineOf('ratio').locator('.pqv-mark-confirm span').innerText(), "'double' and 'four' need it and will stop working. ")
+  await lineOf('ratio').locator('.pqv-mark-confirm button', { hasText: 'Keep' }).click()
+  check('Keep keeps it', await plank((pl) => pl.picker.items.has('ratio')), true)
+  await lineOf('ratio').locator('.pqv-calc-acts button', { hasText: 'Delete' }).click()
+  await lineOf('ratio').locator('.pqv-mark-confirm button', { hasText: 'Delete anyway' }).click()
+  await step()
+  check('then they say what is wrong', [await hcell('double').locator('.pqv-hname').getAttribute('title'), await hcell('four').locator('.pqv-hname').getAttribute('title')].map((t) => t.split('\n')[0]).join('; '),
+    "double: its formula does not work (Unknown column 'ratio'); four: its formula does not work (Unknown column 'ratio')")
+  await undo()
+  check('undo brings all of them back', await plank((pl) => ['ratio', 'double', 'four'].map((n) => pl.state.cols.find((c) => c.name === n)).every((c) => c && !c.error)), true)
+  await agrees('four', times(4), 4000)
+
+  // formulas that use marks
+  const west = await plank((pl) => pl.state.cols.find((c) => c.name === 'region').counts[pl.state.cols.find((c) => c.name === 'region').levels.indexOf('West')])
+  const mark = async (name, value, isNew) => {
+    await markBtn.click()
+    if (isNew) await page.locator('.pqv-markpanel input[aria-label="New column name"]').fill(name)
+    await page.locator('.pqv-markpanel input[aria-label="Value to mark"]').fill(value)
+    await page.locator('.pqv-markpanel .pqv-btn', { hasText: 'filtered rows' }).first().click()
+    await settle()
+    const said = await page.locator('.pqv-markpanel .pqv-mark-msg').innerText()
+    await page.keyboard.press('Escape')
+    await settle()
+    return said
+  }
+  await query("region = 'West'")
+  await mark('weight', '3', true)
+  await clear()
+  await add('weighted', 'weight * 10')
+  const tally = (name) => plank((pl, n) => { const c = pl.state.cols.find((x) => x.name === n); let sum = 0; for (let i = 0; i < c.n; i++) if (!c.isNull[i]) sum += c.num[i]; return [c.nullCount, sum].join() }, name)
+  check('marks that are numbers count as numbers', await tally('weighted'), [expected.total - west, west * 30].join())
+  await add('kind', "IF(weight IS NULL, 'none', IF(weight = 3, 'three', 'more'))")
+  await hcell('kind').locator('.pqv-levels').click()
+  await page.locator('.pqv-pop-item', { hasText: 'none' }).click()
+  await page.keyboard.press('Escape')
+  await settle()
+  check('filtered by a column worked out from marks', await count(), west)
+  await query("region = 'West' AND state = 'Alabama'")
+  const some = await count()
+  await mark('weight', '5')
+  check('new marks work the formula out again, and the filter still holds', [await count(), await tally('weighted')].join(), [0, expected.total - west, west * 30 + some * 20].join())
+  await query('')
+  check('  without the query', await count(), west - some)
+  await clear()
+  await query('weighted = 50')
+  check('WHERE follows too', await count(), some)
+  await query('')
+  await step()
+  await markBtn.click()
+  await page.locator('.pqv-markpanel select[aria-label="Marker column"]').selectOption('weight')
+  await page.locator('.pqv-markpanel .pqv-link', { hasText: 'Delete column' }).click()
+  check('deleting marks that formulas need says so', await page.locator('.pqv-markpanel .pqv-mark-confirm span').innerText(), "Delete 'weight' and its marks? 'weighted' and 'kind' need it and will stop working. ")
+  await page.keyboard.press('Escape')
+
   // kept for the next visit
+  const kept = ['age_group chr', 'days int', 'double dbl', 'four dbl', 'kind chr', 'log_income dbl', 'ratio dbl', 'row_max dbl', 'row_mean dbl', 'weighted int']
   const storageOk = await page.evaluate(() => { try { localStorage.setItem('plank.t', '1'); localStorage.removeItem('plank.t'); return true } catch { return false } })
   await page.waitForTimeout(600 * slow)
   if (storageOk) {
     check('formulas are saved, not values', await page.evaluate(() => {
       const key = Object.keys(localStorage).find((k) => k.startsWith('plank.calc.'))
-      return JSON.parse(localStorage.getItem(key)).cols.map((c) => c.name + ' ' + c.tag).join()
-    }), 'ratio dbl,row_mean dbl,row_max dbl,days int,log_income dbl,age_group chr')
+      return JSON.parse(localStorage.getItem(key)).cols.map((c) => c.name + ' ' + c.tag).sort().join()
+    }), kept.join())
+    await page.reload()
+    await page.waitForFunction((n) => document.querySelector('.pqv')?.plank?.state?.cols.filter((c) => c.calculated).length === n, kept.length)
+    await settle()
+    check('after a reload, formulas that use others and marks still work', [await plank((pl) => pl.state.cols.filter((c) => c.calculated && c.error).length), await tally('weighted')].join(), [0, expected.total - west, west * 30 + some * 20].join())
+    await agrees('four', times(4), 4000)
   }
+  await markBtn.click()
+  await page.locator('.pqv-markpanel select[aria-label="Marker column"]').selectOption('weight')
+  await page.locator('.pqv-markpanel .pqv-link', { hasText: 'Delete column' }).click()
+  await page.locator('.pqv-markpanel .pqv-mark-confirm .pqv-link', { hasText: 'Delete' }).click()
+  await settle()
+  await page.keyboard.press('Escape')
   // deleting, from the details and through undo
-  for (const name of ['row_mean', 'row_max', 'days', 'log_income', 'age_group', 'ratio']) {
+  for (const name of ['weighted', 'kind', 'row_mean', 'row_max', 'days', 'log_income', 'age_group', 'four', 'double', 'ratio']) {
     const it = page.locator(`.pqv-pitem[data-name="${name}"]`)
     if (!(await it.locator('.pqv-calc-acts').isVisible())) await it.locator('.pqv-pmain').click()
     await it.locator('.pqv-calc-acts button', { hasText: 'Delete' }).click()
@@ -1397,6 +1507,9 @@ check('counts button released', await countsBtn.getAttribute('aria-pressed'), 'f
   await page.waitForTimeout(600 * slow)
   if (storageOk) check('and nothing stays saved', await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('plank.calc.')).length), 0)
   // the palette, with the list closed
+  await page.locator('.pqv-pcalc').click()
+  await type('again', 'score')
+  await page.keyboard.press('Escape')
   const palette = page.locator('.pqv-palette input')
   await page.locator('.pqv-scroller').focus()
   await page.keyboard.press('ControlOrMeta+k')

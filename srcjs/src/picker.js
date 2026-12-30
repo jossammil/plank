@@ -643,7 +643,7 @@ export class Picker {
     it.stats.removeAttribute('title')
     it.tag.textContent = typeTag(col)
     if (col.error) {
-      it.stats.textContent = 'Could not decode this column'
+      it.stats.textContent = col.calculated ? 'Its formula does not work' : 'Could not decode this column'
       it.stats.title = col.error
       it.stats.classList.add('pqv-bad-text')
       return

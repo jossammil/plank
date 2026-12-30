@@ -64,7 +64,7 @@ function tokenize(text) {
         }
         s += text[j++]
       }
-      out.push({ type: c === "'" ? 'str' : 'ident', value: s, quoted: true, pos })
+      out.push({ type: c === "'" ? 'str' : 'ident', value: s, quoted: true, pos, end: j + 1 })
       i = j + 1
       continue
     }
@@ -78,7 +78,7 @@ function tokenize(text) {
     if (word) {
       const upper = word[0].toUpperCase()
       if (KEYWORDS.has(upper)) out.push({ type: 'kw', value: upper === 'RLIKE' ? 'REGEXP' : upper, pos })
-      else out.push({ type: 'ident', value: word[0], pos })
+      else out.push({ type: 'ident', value: word[0], pos, end: pos + word[0].length })
       i += word[0].length
       continue
     }
@@ -117,8 +117,8 @@ function argsProblem(name, k) {
 /**
  * @param {string} text
  * @param {string} [what] what error messages call it
- * @returns {{ ast: object|null, columns: {name: string, pos: number}[] }}
- *   ast is null for blank text.
+ * @returns {{ ast: object|null, columns: {name: string, pos: number, end: number}[] }}
+ *   ast is null for blank text; `pos` and `end` are where the text names each column.
  */
 export function parseQuery(text, what = 'query') {
   const tokens = tokenize(text)
@@ -318,7 +318,7 @@ export function parseQuery(text, what = 'query') {
           if (problem) throw new QueryError(problem, t.pos)
           return { t: 'fn', name, args, pos: t.pos }
         }
-        columns.push({ name: t.value, pos: t.pos })
+        columns.push({ name: t.value, pos: t.pos, end: t.end })
         return { t: 'col', name: t.value, pos: t.pos }
       }
       default:
@@ -429,7 +429,7 @@ function compiler(getCol) {
         const col = getCol(node.name)
         const nul = col.isNull
         const base = { col, pos: node.pos }
-        if (col.error) throw new QueryError(`Column '${col.name}' could not be decoded`, node.pos)
+        if (col.error) throw new QueryError(col.calculated ? `The formula of '${col.name}' does not work` : `Column '${col.name}' could not be decoded`, node.pos)
         switch (col.type) {
           case 'number':
             return { ...base, type: 'num', f: (i) => (nul[i] ? null : col.num[i]) }
@@ -548,7 +548,19 @@ function compiler(getCol) {
     if (v.unit) throw new QueryError(`'${what}' does not work on dates`, pos)
     if (v.type === 'num' || v.type === 'null') return v
     if (v.type === 'bool') return { type: 'num', f: v.f }
+    const marks = markNumbers(v)
+    if (marks) return marks
     throw new QueryError(`'${what}' needs numbers${v.col ? `, but '${v.col.name}' is text` : ''}`, pos)
+  }
+
+  // Marks are typed in as text. Where a number is wanted, those that are
+  // numbers count, and any others are missing.
+  function markNumbers(v) {
+    if (!v.col || !v.col.marker || v.type !== 'str') return null
+    const { codes, levels, counts } = v.col
+    const tab = levels.map((l) => (l.trim() !== '' && Number.isFinite(Number(l)) ? Number(l) : null))
+    if (counts.some((k) => k > 0) && !tab.some((x, c) => x !== null && counts[c] > 0)) return null
+    return { type: 'num', pos: v.pos, f: (i) => (codes[i] < 0 ? null : tab[codes[i]]) }
   }
 
   function text(v) {
@@ -565,7 +577,7 @@ function compiler(getCol) {
   function across(node) {
     const { name, pos } = node
     if (name === 'MIN' || name === 'MAX') {
-      const { vals, ...kind } = sameKind(node.args.map(value), name, pos)
+      const { vals, ...kind } = sameKind(node.args.map((arg) => { const v = value(arg); return markNumbers(v) || v }), name, pos)
       if (kind.type === 'str') throw new QueryError(`${name}() needs numbers or dates`, pos)
       const better = name === 'MIN' ? (x, y) => x < y : (x, y) => x > y
       return {
@@ -695,6 +707,11 @@ function compiler(getCol) {
 
     let x = a
     let y = b
+    // 10 is more than 9, though as text it comes first.
+    if (op !== '=' && op !== '!=') {
+      if (y.type === 'num' && !y.unit) x = markNumbers(x) || x
+      if (x.type === 'num' && !x.unit) y = markNumbers(y) || y
+    }
     if (x.type !== y.type) {
       if (x.type === 'bool' && y.type === 'num') x = { type: 'num', f: x.f }
       else if (x.type === 'num' && y.type === 'bool') y = { type: 'num', f: y.f }

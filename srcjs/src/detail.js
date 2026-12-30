@@ -182,7 +182,7 @@ export class RowDetail {
   }
 
   fill(entry, col, i) {
-    const text = col.error ? `(could not be decoded: ${col.error})` : detailText(col, i)
+    const text = col.error ? `(${col.calculated ? 'its formula does not work' : 'could not be decoded'}: ${col.error})` : detailText(col, i)
     entry.value.textContent = text === null ? 'NA' : text === '' ? '(empty)' : text
     entry.value.classList.toggle('pqv-isna', text === null || text === '' || !!col.error)
     entry.label.lastChild.textContent = typeTag(col)

@@ -227,8 +227,10 @@ plank(my_data, formats = list(income = list(decimals = 2, big_mark = TRUE)))
     Counts, cross-tables and exports. Click it in the column list to edit its
     formula or delete it; undo brings it back.
   - Formulas are saved in the browser for that data set (kept only in memory
-    for password-protected files). They can use the file's own columns, not
-    marks or other calculated columns.
+    for password-protected files).
+  - A formula can use marks and other calculated columns, and follows them when
+    they change. Marks that are numbers count as numbers. Renaming a column
+    updates the formulas that use it; deleting one that others need asks first.
 - **Views.** **Views** saves the current columns and their order, filters,
   search, WHERE query, sort, Counts settings and summary row under a name, and
   switches back to any saved view. The button names the view in use, if any.

@@ -720,7 +720,7 @@ export class Grid {
   headCell(col) {
     const spec = this.opts.getSpec(col.name)
     const title = col.error
-      ? `${col.name}: could not be decoded (${col.error})`
+      ? `${col.name}: ${col.calculated ? 'its formula does not work' : 'could not be decoded'} (${col.error})`
       : col.label ? `${col.name}: ${col.label}` : col.name
     const badges = h('span', { class: 'pqv-badges' })
     const nameBtn = h('button', {

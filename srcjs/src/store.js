@@ -153,6 +153,11 @@ export function buildColumn(name, values, info = {}) {
   return col
 }
 
+/** Why a column has no values to show. */
+export function columnProblem(col) {
+  return col.calculated ? `The formula of '${col.name}' does not work: ${col.error}` : `Column '${col.name}' could not be decoded: ${col.error}`
+}
+
 /** Short R-style type tag for display. */
 export function typeTag(col) {
   switch (col.type) {

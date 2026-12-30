@@ -269,7 +269,7 @@ the same function (`datasetFromColumns` in `load.js`).
 | `figures.js` | The summary row's figures: one number for a column over a view → `columnFigure`, and its text (pure functions). `grid.js` draws the row (`buildFoot`, `setFigure`); `index.js` works the figures out in short slices |
 | `detail.js` | The row panel |
 | `markers.js` | Marker columns (Mark) and how they are saved |
-| `calc.js` | Calculated columns: reads a formula, builds its column, saves formulas (pure functions). `index.js` keeps the list (`calcs`), works a column out when first needed (`workOut`) and draws the panel |
+| `calc.js` | Calculated columns: reads a formula, builds its column, saves formulas, and says which formulas need which columns (pure functions). `index.js` keeps the list (`calcs`), works a column out when first needed (`workOut`) or again when what it uses changes (`recalculate`), and draws the panel |
 | `views.js` | Saved views: build, compare, store, R code |
 | `appearance.js` | Themes, accent and text colours, font, size, spacing, controls top/bottom; the Appearance window |
 | `keys.js` | Shortcut table, help sheet, "is the user typing?" |
